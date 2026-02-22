@@ -1,11 +1,12 @@
 use anyhow::{Context, Result};
 use image::{DynamicImage, ImageBuffer, Rgba};
 use screenshots::Screen;
+use std::process::Command;
 use std::sync::{Arc, Mutex};
 use winit::{
     application::ApplicationHandler,
     event::{ElementState, MouseButton, WindowEvent},
-    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    event_loop::{ActiveEventLoop, EventLoop},
     window::{Window, WindowId},
 };
 
@@ -17,6 +18,7 @@ pub struct Region {
     pub height: u32,
 }
 
+#[derive(Default)]
 struct SelectionState {
     start_pos: Option<(f64, f64)>,
     current_pos: Option<(f64, f64)>,
@@ -32,16 +34,48 @@ struct ScreenshotApp {
 impl ApplicationHandler for ScreenshotApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_none() {
+            println!("Creating selection window...");
+
+            // Get primary monitor size
+            let monitors: Vec<_> = event_loop.available_monitors().collect();
+            println!("Available monitors: {}", monitors.len());
+
+            let (width, height) = if let Some(monitor) = monitors.first() {
+                let size = monitor.size();
+                println!("Primary monitor size: {}x{}", size.width, size.height);
+                (size.width, size.height)
+            } else {
+                println!("No monitors found, using default size");
+                (1920, 1080)
+            };
+
             let window_attributes = Window::default_attributes()
-                .with_title("Select Region")
+                .with_title("translate-region-screenshot")
                 .with_decorations(false)
-                .with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+                .with_inner_size(winit::dpi::PhysicalSize::new(width, height))
+                .with_position(winit::dpi::PhysicalPosition::new(0, 0))
+                .with_resizable(false)
+                .with_visible(true);
 
-            let window = event_loop
-                .create_window(window_attributes)
-                .expect("Failed to create window");
+            match event_loop.create_window(window_attributes) {
+                Ok(window) => {
+                    println!("Window created successfully");
+                    println!("Window size: {:?}", window.inner_size());
+                    println!("Window position: {:?}", window.outer_position());
+                    println!("Window is visible: {:?}", window.is_visible());
 
-            self.window = Some(window);
+                    // Try to bring window to front
+                    window.focus_window();
+                    window.set_cursor_visible(true);
+                    window.request_redraw();
+
+                    self.window = Some(window);
+                }
+                Err(e) => {
+                    eprintln!("ERROR: Failed to create window: {}", e);
+                    event_loop.exit();
+                }
+            }
         }
     }
 
@@ -53,7 +87,11 @@ impl ApplicationHandler for ScreenshotApp {
     ) {
         match event {
             WindowEvent::CloseRequested => {
+                println!("Window close requested");
                 event_loop.exit();
+            }
+            WindowEvent::Focused(focused) => {
+                println!("Window focus changed: {}", focused);
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 if button == MouseButton::Left {
@@ -62,6 +100,9 @@ impl ApplicationHandler for ScreenshotApp {
                         ElementState::Pressed => {
                             if let Some(pos) = app_state.current_pos {
                                 app_state.start_pos = Some(pos);
+                                println!("✓ Selection started at: ({:.0}, {:.0})", pos.0, pos.1);
+                            } else {
+                                println!("Mouse pressed but no cursor position yet");
                             }
                         }
                         ElementState::Released => {
@@ -73,6 +114,11 @@ impl ApplicationHandler for ScreenshotApp {
                                 let width = (start.0 - end.0).abs() as u32;
                                 let height = (start.1 - end.1).abs() as u32;
 
+                                println!(
+                                    "✓ Selection completed: ({}, {}) {}x{}",
+                                    x, y, width, height
+                                );
+
                                 app_state.selected_region = Some(Region {
                                     x,
                                     y,
@@ -81,6 +127,8 @@ impl ApplicationHandler for ScreenshotApp {
                                 });
                                 app_state.selection_complete = true;
                                 event_loop.exit();
+                            } else {
+                                println!("Mouse released but no valid selection");
                             }
                         }
                     }
@@ -89,9 +137,16 @@ impl ApplicationHandler for ScreenshotApp {
             WindowEvent::CursorMoved { position, .. } => {
                 let mut app_state = self.state.lock().unwrap();
                 app_state.current_pos = Some((position.x, position.y));
+
+                if app_state.start_pos.is_some() {
+                    if let Some(window) = &self.window {
+                        window.request_redraw();
+                    }
+                }
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if event.state == ElementState::Pressed {
+                    println!("✗ Selection cancelled by keyboard");
                     event_loop.exit();
                 }
             }
@@ -104,27 +159,83 @@ impl ApplicationHandler for ScreenshotApp {
 }
 
 pub fn select_region() -> Result<Region> {
-    let state = Arc::new(Mutex::new(SelectionState {
-        start_pos: None,
-        current_pos: None,
-        selection_complete: false,
-        selected_region: None,
-    }));
+    // Try slurp first (Wayland-native region selector)
+    if let Ok(region) = select_region_with_slurp() {
+        return Ok(region);
+    }
+
+    println!("slurp not available, falling back to built-in selection...");
+
+    // Fallback to winit-based selection
+    let state = Arc::new(Mutex::new(SelectionState::default()));
 
     let event_loop = EventLoop::new().context("Failed to create event loop")?;
-    event_loop.set_control_flow(ControlFlow::Wait);
 
     let mut app = ScreenshotApp {
         window: None,
         state: state.clone(),
     };
 
-    event_loop.run_app(&mut app)?;
+    let _ = event_loop.run_app(&mut app);
 
     let final_state = state.lock().unwrap();
     final_state
         .selected_region
         .context("No region was selected")
+}
+
+fn select_region_with_slurp() -> Result<Region> {
+    // Run slurp to get region selection
+    let output = Command::new("slurp")
+        .arg("-f")
+        .arg("%x,%y %wx%h")
+        .arg("-b")
+        .arg("00000000")
+        .output()
+        .context("Failed to run slurp")?;
+
+    if !output.status.success() {
+        anyhow::bail!("slurp exited with error");
+    }
+
+    let output_str = String::from_utf8(output.stdout)
+        .context("Invalid UTF-8 from slurp")?
+        .trim()
+        .to_string();
+
+    // Parse slurp output: "x,y wxh"
+    let parts: Vec<&str> = output_str.split_whitespace().collect();
+    if parts.len() != 2 {
+        anyhow::bail!("Unexpected slurp output format: {}", output_str);
+    }
+
+    let pos_parts: Vec<&str> = parts[0].split(',').collect();
+    if pos_parts.len() != 2 {
+        anyhow::bail!("Invalid position in slurp output");
+    }
+
+    let size_parts: Vec<&str> = parts[1].split('x').collect();
+    if size_parts.len() != 2 {
+        anyhow::bail!("Invalid size in slurp output");
+    }
+
+    let x = pos_parts[0].parse::<u32>()
+        .context("Failed to parse x coordinate")?;
+    let y = pos_parts[1].parse::<u32>()
+        .context("Failed to parse y coordinate")?;
+    let width = size_parts[0].parse::<u32>()
+        .context("Failed to parse width")?;
+    let height = size_parts[1].parse::<u32>()
+        .context("Failed to parse height")?;
+
+    println!("slurp selected region: ({}, {}) {}x{}", x, y, width, height);
+
+    Ok(Region {
+        x,
+        y,
+        width,
+        height,
+    })
 }
 
 pub fn capture_region(region: Region) -> Result<DynamicImage> {

@@ -18,20 +18,36 @@ pkgs.mkShell {
     xorg.libXi
     xorg.libXrandr
     xorg.libxcb
+    xorg.libXrender
+    xorg.libXext
+    xorg.libXfixes
     libxkbcommon
 
     # Wayland libraries
     wayland
     wayland-protocols
+    libGL
+
+    # EGL/OpenGL
+    libglvnd
+    egl-wayland
 
     # Graphics libraries
     mesa
     vulkan-loader
+    vulkan-headers
 
     # Other dependencies
     dbus
     fontconfig
     freetype
+
+    # Fonts for CJK support
+    noto-fonts-cjk-sans
+    noto-fonts-cjk-serif
+
+    # Screenshot tools
+    slurp  # Wayland region selector
    ];
 
   LD_LIBRARY_PATH = with pkgs; lib.makeLibraryPath [
@@ -40,8 +56,14 @@ pkgs.mkShell {
     xorg.libXi
     xorg.libXrandr
     xorg.libxcb
+    xorg.libXrender
+    xorg.libXext
+    xorg.libXfixes
     libxkbcommon
     wayland
+    libGL
+    libglvnd
+    egl-wayland
     mesa
     vulkan-loader
     dbus
@@ -49,8 +71,14 @@ pkgs.mkShell {
     freetype
   ];
 
+  FONTCONFIG_FILE = pkgs.makeFontsConf {
+    fontDirectories = [ pkgs.noto-fonts-cjk-sans pkgs.noto-fonts-cjk-serif ];
+  };
+
   shellHook = ''
     echo "NixOS development environment for translate-region"
+    echo "CJK fonts configured for Japanese and Chinese text"
+    echo ""
     echo "Run 'cargo build' to build the project"
     echo "Run 'cargo test' to run tests"
     echo "Run 'cargo run --bin test-screenshot' to test screenshot functionality"

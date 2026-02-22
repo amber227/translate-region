@@ -105,7 +105,7 @@ mod tests {
     fn test_ocr_performance_simple_image() {
         let processor = OcrProcessor::new().expect("Failed to create processor");
 
-        // Create a simple test image (blank for now - in real test would have text)
+        // Create a simple test image
         let img: ImageBuffer<Rgba<u8>, Vec<u8>> = ImageBuffer::new(800, 600);
         let dynamic_img = DynamicImage::ImageRgba8(img);
 
@@ -117,7 +117,7 @@ mod tests {
         println!("OCR result: {:?}", result);
 
         assert!(
-            duration.as_secs() < 10,
+            duration.as_secs() < 1,
             "OCR took too long: {:?}",
             duration
         );

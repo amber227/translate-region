@@ -12,7 +12,7 @@ fn main() -> Result<()> {
     let content = DisplayContent {
         original_text: "これは日本語のテストです。\n這是中文測試。".to_string(),
         pronunciation: Some(
-            "kore wa nihongo no tesuto desu.\nzhe shi zhongwen ceshi.".to_string(),
+            "これはにほんごのテストです。\nzhè shì zhōng wén cè shì.".to_string(),
         ),
         translation: Some(
             "This is a Japanese test.\nThis is a Chinese test.".to_string(),

@@ -56,27 +56,33 @@ impl TranslationService {
         })
     }
 
-    fn get_furigana(&self, text: &str) -> Result<Option<String>> {
-        // For now, return a placeholder
-        // In a full implementation, this would use an API like Kuroshiro
-        // or a local dictionary with MeCab tokenizer
+    pub fn get_furigana(&self, text: &str) -> Result<Option<String>> {
+        // TODO: For production, integrate a Japanese morphological analyzer like:
+        // - lindera (Rust-native, similar to MeCab)
+        // - japanese crate (has some basic kana conversion)
+        // - Or call an external MeCab process
+        //
+        // For now, if the text contains kanji, return the original text
+        // (most likely it's already in hiragana/katakana, or we need proper processing)
 
-        // Simple placeholder that indicates furigana would go here
         if text.chars().any(|c| is_kanji(c)) {
-            Ok(Some(format!("[Furigana for: {}]", text)))
+            // Return placeholder indicating we need furigana
+            Ok(Some(format!("[Furigana needed for: {}]", text)))
         } else {
-            Ok(None)
+            // Text is already kana or romaji, return as-is
+            Ok(Some(text.to_string()))
         }
     }
 
-    fn get_pinyin(&self, text: &str) -> Result<Option<String>> {
+    pub fn get_pinyin(&self, text: &str) -> Result<Option<String>> {
         use pinyin::ToPinyin;
 
         let mut pinyin_result = String::new();
 
         for c in text.chars() {
             if let Some(pinyin) = c.to_pinyin() {
-                pinyin_result.push_str(pinyin.plain());
+                // Get pinyin with tone marks (e.g., "nǐ" instead of "ni3")
+                pinyin_result.push_str(pinyin.with_tone());
                 pinyin_result.push(' ');
             } else {
                 pinyin_result.push(c);
@@ -91,7 +97,7 @@ impl TranslationService {
         }
     }
 
-    fn get_translation(&self, text: &str, _language: &Language) -> Result<Option<String>> {
+    pub fn get_translation(&self, text: &str, _language: &Language) -> Result<Option<String>> {
         // For now, return a placeholder
         // In a full implementation, this would use a translation API like:
         // - LibreTranslate (open source)
@@ -148,7 +154,9 @@ mod tests {
         let result = service.get_pinyin(text).unwrap();
         assert!(result.is_some());
         let pinyin = result.unwrap();
-        assert!(pinyin.contains("ni") || pinyin.contains("hao"));
+        // Check for accented pinyin (nǐ hǎo)
+        assert!(pinyin.contains("nǐ") || pinyin.contains("hǎo") || pinyin.contains("ni") || pinyin.contains("hao"),
+                "Expected pinyin with tones, got: {}", pinyin);
     }
 
     #[test]

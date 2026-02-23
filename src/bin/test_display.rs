@@ -19,7 +19,7 @@ fn main() -> Result<()> {
         ),
     };
 
-    window.show(content)?;
+    window.show(content, None)?;
 
     Ok(())
 }

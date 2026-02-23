@@ -2,6 +2,20 @@
 
 A Rust application for screen region translation with OCR support for Japanese and Chinese text.
 
+## Usage
+
+```bash
+# Enter nix-shell (NixOS)
+nix-shell
+
+# Build and run
+cargo run --release
+```
+
+On first run, OCR models (~15-25 MB) will auto-download to `~/.cache/ocrs/`.
+
+See **`USAGE.md`** for complete instructions and troubleshooting.
+
 ## Features
 
 - Screenshot selection interface (slurp-like)
@@ -110,7 +124,16 @@ The project is structured into four main modules:
 
 ## Current Status
 
-Each component has been built and can be tested independently. The next step is integration of all components into the main application.
+**✅ Integration Complete!**
+
+The application provides the complete workflow:
+1. Screenshot region selection → 2. OCR processing → 3. Translation → 4. Display window
+
+**Documentation:**
+- `USAGE.md` - How to build and run
+- `INTEGRATION_COMPLETE.md` - Architecture and data flow
+
+**Quick start:** `./run.sh`
 
 ## Notes
 

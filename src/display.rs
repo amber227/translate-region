@@ -28,8 +28,8 @@ impl DisplayWindow {
         self.content = content.clone();
 
         // Initial window size - change this to set default size
-        const INITIAL_WIDTH: f32 = 100.0;
-        const INITIAL_HEIGHT: f32 = 100.0;
+        const INITIAL_WIDTH: f32 = 400.0;
+        const INITIAL_HEIGHT: f32 = 400.0;
 
         let options = eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()

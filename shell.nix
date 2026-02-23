@@ -42,6 +42,8 @@ pkgs.mkShell {
     fontconfig
     freetype
 
+    wget
+
     # Fonts for CJK support
     noto-fonts-cjk-sans
     noto-fonts-cjk-serif

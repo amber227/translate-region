@@ -28,10 +28,12 @@ font-kit = "0.14"
 anyhow = "1.0"
 thiserror = "1.0"
 
+# Text rendering for tests
+imageproc = "0.25"
+ab_glyph = "0.2"
+
 [dev-dependencies]
 tempfile = "3.0"
-imageproc = "0.25"
-rusttype = "0.9"
 
 [[bin]]
 name = "translate-region"
@@ -44,3 +46,7 @@ path = "src/bin/test_screenshot.rs"
 [[bin]]
 name = "test-display"
 path = "src/bin/test_display.rs"
+
+[[bin]]
+name = "test-ocr-real"
+path = "src/bin/test_ocr_real.rs"

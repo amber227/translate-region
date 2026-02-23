@@ -78,6 +78,19 @@ Run the OCR unit tests:
 cargo test --lib ocr
 ```
 
+**Test OCR with real rendered text:**
+
+```bash
+# Quick setup (downloads font and builds test)
+./setup_ocr_test.sh
+
+# Run the test
+cargo run --bin test-ocr-real
+```
+
+This tests OCR on actual rendered text in English, Spanish, Chinese, and Japanese.
+See `OCR_REAL_TEST.md` for detailed instructions.
+
 ### 4. Translation Component
 
 Run the translation unit tests:

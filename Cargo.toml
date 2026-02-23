@@ -10,7 +10,7 @@ winit = "0.30"
 image = "0.25"
 
 # OCR
-ocrs = "0.8"
+tesseract = "0.15"
 
 # Translation
 whatlang = "0.16"
@@ -18,6 +18,8 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 pinyin = "0.10"
+wana_kana = "3.0"
+urlencoding = "2.1"
 
 # Display window
 eframe = { version = "0.30", default-features = false, features = ["wgpu", "wayland"] }
@@ -50,3 +52,11 @@ path = "src/bin/test_display.rs"
 [[bin]]
 name = "test-ocr-real"
 path = "src/bin/test_ocr_real.rs"
+
+[[bin]]
+name = "test-apis"
+path = "src/bin/test_apis.rs"
+
+[[bin]]
+name = "test-ipc"
+path = "src/bin/test_ipc.rs"

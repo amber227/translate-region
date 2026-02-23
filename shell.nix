@@ -11,6 +11,8 @@ pkgs.mkShell {
 
     # Build dependencies
     pkg-config
+    clang
+    llvmPackages.libclang
 
     # System libraries
     xorg.libX11
@@ -50,6 +52,10 @@ pkgs.mkShell {
 
     # Screenshot tools
     slurp  # Wayland region selector
+
+    # Tesseract and leptonica (required for Rust bindings)
+    leptonica
+    tesseract
    ];
 
   LD_LIBRARY_PATH = with pkgs; lib.makeLibraryPath [
@@ -73,9 +79,24 @@ pkgs.mkShell {
     freetype
   ];
 
+  PKG_CONFIG_PATH = with pkgs; lib.makeSearchPath "lib/pkgconfig" [
+    xorg.libxcb
+    xorg.libX11
+    libxkbcommon
+    wayland
+    wayland-protocols
+    fontconfig
+    freetype
+    dbus
+    leptonica
+    tesseract
+  ];
+
   FONTCONFIG_FILE = pkgs.makeFontsConf {
     fontDirectories = [ pkgs.noto-fonts-cjk-sans pkgs.noto-fonts-cjk-serif ];
   };
+
+  LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
 
   shellHook = ''
     echo "NixOS development environment for translate-region"

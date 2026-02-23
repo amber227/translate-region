@@ -217,14 +217,14 @@ impl eframe::App for TranslationApp {
                     ui.add_space(10.0);
                 }
 
-                // Show keyboard shortcuts hint at bottom
-                ui.add_space(10.0);
-                ui.separator();
-                ui.label(
-                    egui::RichText::new("Keys: h/j/k/l resize • +/- font size")
-                        .size(10.0)
-                        .weak()
-                );
+                // // Show keyboard shortcuts hint at bottom
+                // ui.add_space(10.0);
+                // ui.separator();
+                // ui.label(
+                //     egui::RichText::new("Keys: h/j/k/l resize • +/- font size")
+                //         .size(10.0)
+                //         .weak()
+                // );
             });
         });
     }

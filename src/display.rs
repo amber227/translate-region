@@ -1,7 +1,9 @@
 use anyhow::Result;
 use eframe::egui;
+use serde::{Deserialize, Serialize};
+use std::sync::mpsc;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DisplayContent {
     pub original_text: String,
     pub pronunciation: Option<String>,
@@ -24,12 +26,12 @@ impl DisplayWindow {
         })
     }
 
-    pub fn show(&mut self, content: DisplayContent) -> Result<()> {
+    pub fn show(&mut self, content: DisplayContent, update_rx: Option<mpsc::Receiver<DisplayContent>>) -> Result<()> {
         self.content = content.clone();
 
         // Initial window size - change this to set default size
-        const INITIAL_WIDTH: f32 = 400.0;
-        const INITIAL_HEIGHT: f32 = 400.0;
+        const INITIAL_WIDTH: f32 = 100.0;
+        const INITIAL_HEIGHT: f32 = 100.0;
 
         let options = eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
@@ -46,9 +48,9 @@ impl DisplayWindow {
         eframe::run_native(
             "translate-region",
             options,
-            Box::new(|cc| {
+            Box::new(move |cc| {
                 setup_custom_fonts(&cc.egui_ctx);
-                Ok(Box::new(TranslationApp::new(content, INITIAL_WIDTH, INITIAL_HEIGHT)))
+                Ok(Box::new(TranslationApp::new(content, INITIAL_WIDTH, INITIAL_HEIGHT, update_rx)))
             }),
         )
         .map_err(|e| anyhow::anyhow!("Failed to run display window: {}", e))
@@ -117,21 +119,33 @@ struct TranslationApp {
     font_size: f32,
     window_width: f32,
     window_height: f32,
+    update_rx: Option<mpsc::Receiver<DisplayContent>>,
 }
 
 impl TranslationApp {
-    fn new(content: DisplayContent, width: f32, height: f32) -> Self {
+    fn new(content: DisplayContent, width: f32, height: f32, update_rx: Option<mpsc::Receiver<DisplayContent>>) -> Self {
         Self {
             content,
             font_size: 16.0,
             window_width: width,
             window_height: height,
+            update_rx,
         }
     }
 }
 
 impl eframe::App for TranslationApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Check for IPC updates
+        if let Some(ref rx) = self.update_rx {
+            // Continuously repaint when IPC is active to catch updates immediately
+            ctx.request_repaint();
+
+            if let Ok(new_content) = rx.try_recv() {
+                self.content = new_content;
+            }
+        }
+
         let mut size_changed = false;
 
         // Handle keyboard input for vim-style resizing and font size control

@@ -239,16 +239,34 @@ fn select_region_with_slurp() -> Result<Region> {
 }
 
 pub fn capture_region(region: Region) -> Result<DynamicImage> {
+    use std::time::Instant;
+
+    let start = Instant::now();
+
+    // Try grim first (Wayland-native, much faster and supports region capture)
+    if let Ok(image) = capture_region_with_grim(&region) {
+        eprintln!("  [Timing] TOTAL capture_region() with grim: {:?}", start.elapsed());
+        return Ok(image);
+    }
+
+    eprintln!("  [Info] grim not available, falling back to screenshots crate");
+
     let screens = Screen::all().context("Failed to get screens")?;
+    eprintln!("  [Timing] Screen::all(): {:?}", start.elapsed());
 
     // For simplicity, use the primary screen
     let screen = screens
         .into_iter()
         .next()
         .context("No screen found")?;
+    eprintln!("  [Timing] Get primary screen: {:?}", start.elapsed());
 
+    let capture_start = Instant::now();
     let screenshot = screen.capture().context("Failed to capture screenshot")?;
+    eprintln!("  [Timing] screen.capture() (full screen): {:?}", capture_start.elapsed());
+    eprintln!("  [Timing] Screenshot size: {}x{}", screenshot.width(), screenshot.height());
 
+    let convert_start = Instant::now();
     // Convert to DynamicImage
     let img = ImageBuffer::<Rgba<u8>, Vec<u8>>::from_raw(
         screenshot.width(),
@@ -256,9 +274,11 @@ pub fn capture_region(region: Region) -> Result<DynamicImage> {
         screenshot.to_vec(),
     )
     .context("Failed to create image buffer")?;
+    eprintln!("  [Timing] Convert to ImageBuffer: {:?}", convert_start.elapsed());
 
     let full_image = DynamicImage::ImageRgba8(img);
 
+    let crop_start = Instant::now();
     // Crop to selected region
     let cropped = full_image.crop_imm(
         region.x,
@@ -266,8 +286,37 @@ pub fn capture_region(region: Region) -> Result<DynamicImage> {
         region.width.max(1),
         region.height.max(1),
     );
+    eprintln!("  [Timing] Crop to region: {:?}", crop_start.elapsed());
+
+    eprintln!("  [Timing] TOTAL capture_region() with screenshots crate: {:?}", start.elapsed());
 
     Ok(cropped)
+}
+
+fn capture_region_with_grim(region: &Region) -> Result<DynamicImage> {
+    use std::io::Cursor;
+
+    // Use grim to capture directly to a specific region (much faster!)
+    let geometry = format!("{},{} {}x{}", region.x, region.y, region.width, region.height);
+
+    let output = Command::new("grim")
+        .arg("-g")
+        .arg(&geometry)
+        .arg("-t")
+        .arg("png")
+        .arg("-")  // Output to stdout
+        .output()
+        .context("Failed to run grim")?;
+
+    if !output.status.success() {
+        anyhow::bail!("grim exited with error");
+    }
+
+    // Load PNG from stdout
+    let img = image::load(Cursor::new(output.stdout), image::ImageFormat::Png)
+        .context("Failed to load image from grim output")?;
+
+    Ok(img)
 }
 
 #[cfg(test)]

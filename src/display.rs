@@ -342,26 +342,6 @@ impl eframe::App for TranslationApp {
                         );
                         ui.add_space(10.0);
                     }
-
-                    // Show current language mode at bottom
-                    ui.add_space(10.0);
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            egui::RichText::new("Mode:")
-                                .size(10.0)
-                                .weak()
-                        );
-                        ui.label(
-                            egui::RichText::new(self.language_mode.to_string())
-                                .size(10.0)
-                        );
-                        ui.label(
-                            egui::RichText::new("• [c] change mode")
-                                .size(10.0)
-                                .weak()
-                        );
-                    });
                 }
             });
         });

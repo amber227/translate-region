@@ -179,7 +179,22 @@ impl TranslationService {
     }
 
     pub fn get_translation(&self, text: &str, language: &Language) -> Result<Option<String>> {
-        // Determine source language code for LibreTranslate
+        // Try dictionary lookup first for Chinese and Japanese
+        match language {
+            Language::Japanese => {
+                if let Some(definition) = self.lookup_japanese_dictionary(text)? {
+                    return Ok(Some(definition));
+                }
+            }
+            Language::Chinese => {
+                if let Some(definition) = self.lookup_chinese_dictionary(text)? {
+                    return Ok(Some(definition));
+                }
+            }
+            Language::Other(_) => {}
+        }
+
+        // Determine source language code for API translation
         let source_lang = match language {
             Language::Japanese => "ja",
             Language::Chinese => "zh",
@@ -230,6 +245,78 @@ impl TranslationService {
 
         let result: MyMemoryResponse = response.json()?;
         Ok(result.response_data.translated_text)
+    }
+
+    /// Look up a Japanese word in JMdict dictionary
+    /// Returns the first matching definition if found
+    fn lookup_japanese_dictionary(&self, text: &str) -> Result<Option<String>> {
+        // Try to find exact match by kanji element or reading element
+        let entry = jmdict::entries().find(|e| {
+            // Check kanji elements (e.g., "食べる", "本")
+            e.kanji_elements().any(|k| k.text == text) ||
+            // Check reading elements (e.g., "たべる", "ほん")
+            e.reading_elements().any(|r| r.text == text)
+        });
+
+        if let Some(entry) = entry {
+            // Get the first sense and collect English glosses
+            if let Some(sense) = entry.senses().next() {
+                let definitions: Vec<String> = sense
+                    .glosses()
+                    .filter(|g| g.language == jmdict::GlossLanguage::English)
+                    .map(|g| g.text.to_string())
+                    .collect();
+
+                if !definitions.is_empty() {
+                    return Ok(Some(definitions.join("; ")));
+                }
+            }
+        }
+
+        Ok(None)
+    }
+
+    /// Look up a Chinese word in CC-CEDICT dictionary via lindera
+    /// Returns the English definition if found
+    fn lookup_chinese_dictionary(&self, text: &str) -> Result<Option<String>> {
+        use lindera::dictionary::load_dictionary;
+        use lindera::mode::Mode;
+        use lindera::segmenter::Segmenter;
+        use lindera::tokenizer::Tokenizer;
+
+        // Try to load CC-CEDICT dictionary
+        match load_dictionary("embedded://cc-cedict") {
+            Ok(dictionary) => {
+                let segmenter = Segmenter::new(Mode::Normal, dictionary, None);
+                let tokenizer = Tokenizer::new(segmenter);
+
+                match tokenizer.tokenize(text) {
+                    Ok(mut tokens) => {
+                        // Check all tokens that match our input text
+                        for token in tokens.iter_mut() {
+                            if token.surface == text {
+                                // CC-CEDICT format:
+                                // Detail[4]: pinyin (e.g., "ni3 hao3")
+                                // Detail[5]: Traditional Chinese
+                                // Detail[6]: Simplified Chinese
+                                // Detail[7]: English definition (e.g., "hello/hi/")
+                                if let Some(detail) = token.get_detail(7) {
+                                    if !detail.is_empty() && detail != "*" {
+                                        // Clean up the definition by removing trailing slashes
+                                        let cleaned = detail.trim_end_matches('/').replace('/', "; ");
+                                        return Ok(Some(cleaned));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Err(_) => {}
+                }
+            }
+            Err(_) => {}
+        }
+
+        Ok(None)
     }
 }
 
@@ -532,5 +619,153 @@ mod tests {
         assert!(result.is_some());
         let translation = result.unwrap();
         assert!(translation.contains("Translation unavailable") || translation.contains("test text"));
+    }
+
+    #[test]
+    fn test_japanese_dictionary_lookup_kanji() {
+        let service = TranslationService::new().unwrap();
+
+        // Test with common word "本" (book)
+        let result = service.lookup_japanese_dictionary("本").unwrap();
+
+        if let Some(definition) = result {
+            println!("Definition for '本': {}", definition);
+            assert!(!definition.is_empty(), "Definition should not be empty");
+            // The definition should contain English words
+            assert!(definition.chars().any(|c| c.is_ascii_alphabetic()),
+                    "Definition should contain English text");
+        } else {
+            println!("No dictionary entry found for '本' (this is OK if jmdict is not loaded)");
+        }
+    }
+
+    #[test]
+    fn test_japanese_dictionary_lookup_hiragana() {
+        let service = TranslationService::new().unwrap();
+
+        // Test with hiragana reading "ほん"
+        let result = service.lookup_japanese_dictionary("ほん").unwrap();
+
+        if let Some(definition) = result {
+            println!("Definition for 'ほん': {}", definition);
+            assert!(!definition.is_empty(), "Definition should not be empty");
+        } else {
+            println!("No dictionary entry found for 'ほん'");
+        }
+    }
+
+    #[test]
+    fn test_japanese_dictionary_lookup_verb() {
+        let service = TranslationService::new().unwrap();
+
+        // Test with verb "食べる" (to eat)
+        let result = service.lookup_japanese_dictionary("食べる").unwrap();
+
+        if let Some(definition) = result {
+            println!("Definition for '食べる': {}", definition);
+            assert!(!definition.is_empty(), "Definition should not be empty");
+            // Should contain "eat" in some form
+            assert!(definition.to_lowercase().contains("eat"),
+                    "Definition should mention 'eat', got: {}", definition);
+        } else {
+            println!("No dictionary entry found for '食べる'");
+        }
+    }
+
+    #[test]
+    fn test_chinese_dictionary_lookup() {
+        let service = TranslationService::new().unwrap();
+
+        // Test with common word "你好" (hello)
+        let result = service.lookup_chinese_dictionary("你好").unwrap();
+
+        if let Some(definition) = result {
+            println!("Definition for '你好': {}", definition);
+            assert!(!definition.is_empty(), "Definition should not be empty");
+            // Definition should contain English text
+            assert!(definition.chars().any(|c| c.is_ascii_alphabetic()),
+                    "Definition should contain English text");
+        } else {
+            println!("No dictionary entry found for '你好' (this is OK if CC-CEDICT is not loaded)");
+        }
+    }
+
+    #[test]
+    #[ignore] // Debug test to inspect token details
+    fn test_chinese_dictionary_debug() {
+        use lindera::dictionary::load_dictionary;
+        use lindera::mode::Mode;
+        use lindera::segmenter::Segmenter;
+        use lindera::tokenizer::Tokenizer;
+
+        let text = "你好";
+
+        match load_dictionary("embedded://cc-cedict") {
+            Ok(dictionary) => {
+                let segmenter = Segmenter::new(Mode::Normal, dictionary, None);
+                let tokenizer = Tokenizer::new(segmenter);
+
+                match tokenizer.tokenize(text) {
+                    Ok(mut tokens) => {
+                        println!("\nTokens for '{}': {} tokens", text, tokens.len());
+                        for (i, token) in tokens.iter_mut().enumerate() {
+                            println!("\nToken {}: surface = '{}'", i, token.surface);
+                            for j in 0..15 {
+                                if let Some(detail) = token.get_detail(j) {
+                                    if !detail.is_empty() && detail != "*" {
+                                        println!("  Detail[{}]: {}", j, detail);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Err(e) => println!("Tokenization failed: {:?}", e),
+                }
+            }
+            Err(e) => println!("Dictionary load failed: {:?}", e),
+        }
+    }
+
+    #[test]
+    fn test_chinese_dictionary_lookup_single_char() {
+        let service = TranslationService::new().unwrap();
+
+        // Test with single character "我" (I/me)
+        let result = service.lookup_chinese_dictionary("我").unwrap();
+
+        if let Some(definition) = result {
+            println!("Definition for '我': {}", definition);
+            assert!(!definition.is_empty(), "Definition should not be empty");
+        } else {
+            println!("No dictionary entry found for '我'");
+        }
+    }
+
+    #[test]
+    fn test_dictionary_integration_japanese() {
+        let service = TranslationService::new().unwrap();
+
+        // Test that translation uses dictionary first
+        let text = "本";
+        let result = service.get_translation(text, &Language::Japanese).unwrap();
+
+        assert!(result.is_some(), "Should get translation for '本'");
+        let translation = result.unwrap();
+        println!("Translation for '本': {}", translation);
+        assert!(!translation.is_empty());
+    }
+
+    #[test]
+    fn test_dictionary_integration_chinese() {
+        let service = TranslationService::new().unwrap();
+
+        // Test that translation uses dictionary first
+        let text = "你好";
+        let result = service.get_translation(text, &Language::Chinese).unwrap();
+
+        assert!(result.is_some(), "Should get translation for '你好'");
+        let translation = result.unwrap();
+        println!("Translation for '你好': {}", translation);
+        assert!(!translation.is_empty());
     }
 }

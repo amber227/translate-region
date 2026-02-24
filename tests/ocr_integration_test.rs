@@ -39,7 +39,7 @@ fn test_ocr_processes_without_crashing() {
     let processor = OcrProcessor::new().expect("Failed to create processor");
     let test_img = create_test_image_with_pattern(400, 200, 3);
 
-    let result = processor.process_image(&test_img);
+    let result = processor.process_image(&test_img, None);
 
     // OCR might fail if models aren't downloaded, but shouldn't crash
     match result {
@@ -62,7 +62,7 @@ fn test_ocr_performance_requirement() {
     let test_img = create_test_image_with_pattern(600, 300, 4);
 
     let start = Instant::now();
-    let _result = processor.process_image(&test_img);
+    let _result = processor.process_image(&test_img, None);
     let duration = start.elapsed();
 
     println!("OCR processing time: {:?}", duration);
@@ -87,11 +87,11 @@ fn test_ocr_detects_text_presence() {
     );
 
     // Try to process both images, but don't fail if models aren't available
-    match processor.process_image(&img_with_content) {
+    match processor.process_image(&img_with_content, None) {
         Ok(result_with_content) => {
             println!("Image with patterns OCR result: '{}'", result_with_content.text);
 
-            if let Ok(result_blank) = processor.process_image(&blank_img) {
+            if let Ok(result_blank) = processor.process_image(&blank_img, None) {
                 println!("Blank image OCR result: '{}'", result_blank.text);
             }
         }

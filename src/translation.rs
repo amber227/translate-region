@@ -76,7 +76,11 @@ impl TranslationService {
     }
 
     pub fn translate(&self, text: &str) -> Result<TranslationResult> {
-        let language = self.detect_language(text);
+        self.translate_with_mode(text, None)
+    }
+
+    pub fn translate_with_mode(&self, text: &str, language_override: Option<Language>) -> Result<TranslationResult> {
+        let language = language_override.unwrap_or_else(|| self.detect_language(text));
 
         let pronunciation = match &language {
             Language::Japanese => self.get_furigana(text)?,
@@ -102,40 +106,53 @@ impl TranslationService {
             return Ok(Some(text.to_hiragana()));
         }
 
-        // Try to get readings from online API
-        if let Ok(reading) = self.get_furigana_from_api(text) {
-            return Ok(Some(reading));
+        // Use lindera for morphological analysis to get readings
+        use lindera::dictionary::load_dictionary;
+        use lindera::mode::Mode;
+        use lindera::segmenter::Segmenter;
+        use lindera::tokenizer::Tokenizer;
+
+        // Use lindera with embedded IPADIC dictionary for kanji to reading conversion
+        match load_dictionary("embedded://ipadic") {
+            Ok(dictionary) => {
+                let segmenter = Segmenter::new(Mode::Normal, dictionary, None);
+                let tokenizer = Tokenizer::new(segmenter);
+
+                match tokenizer.tokenize(text) {
+                    Ok(mut tokens) => {
+                        let reading: String = tokens
+                            .iter_mut()
+                            .filter_map(|token| {
+                                // Get the reading from the token details
+                                // Index 7 contains the reading in katakana for IPADIC
+                                if let Some(reading) = token.get_detail(7) {
+                                    if reading != "*" && !reading.is_empty() {
+                                        return Some(reading.to_string());
+                                    }
+                                }
+                                // Fallback to surface text
+                                Some(token.surface.to_string())
+                            })
+                            .collect::<Vec<_>>()
+                            .join("");
+
+                        if !reading.is_empty() {
+                            // Convert katakana to hiragana
+                            return Ok(Some(reading.to_hiragana()));
+                        }
+                    }
+                    Err(_) => {
+                        // Tokenization failed, fall through to fallback
+                    }
+                }
+            }
+            Err(_) => {
+                // Dictionary load failed, fall through to fallback
+            }
         }
 
         // Fallback: Use wana_kana for kana normalization, keep kanji as-is
         Ok(Some(text.to_hiragana()))
-    }
-
-    fn get_furigana_from_api(&self, text: &str) -> Result<String> {
-        // Try goo labs hiragana API (currently unavailable)
-        let client = reqwest::blocking::Client::builder()
-            .timeout(std::time::Duration::from_secs(3))
-            .build()?;
-
-        let response = client
-            .post("https://labs.goo.ne.jp/api/hiragana")
-            .json(&serde_json::json!({
-                "app_id": "dummy",
-                "sentence": text,
-                "output_type": "hiragana"
-            }))
-            .send()?;
-
-        if !response.status().is_success() {
-            anyhow::bail!("API request failed with status: {}", response.status());
-        }
-
-        let result: serde_json::Value = response.json()?;
-        let converted = result["converted"]
-            .as_str()
-            .ok_or_else(|| anyhow::anyhow!("No 'converted' field in response"))?;
-
-        Ok(converted.to_string())
     }
 
     pub fn get_pinyin(&self, text: &str) -> Result<Option<String>> {
@@ -326,6 +343,63 @@ mod tests {
         } else {
             println!("  - API unavailable, kanji preserved: {}", furigana);
         }
+    }
+
+    #[test]
+    fn test_kanji_to_reading_watashi() {
+        let service = TranslationService::new().unwrap();
+        let text = "私";
+        let result = service.get_furigana(text).unwrap();
+
+        assert!(result.is_some(), "Should return Some reading for 私");
+        let reading = result.unwrap();
+
+        println!("Reading for '私': '{}'", reading);
+
+        // Should be "わたし" or "わたくし"
+        assert!(
+            reading.contains("わたし") || reading.contains("わたくし") || reading == "わたし" || reading == "わたくし",
+            "Expected わたし or わたくし, got: {}",
+            reading
+        );
+    }
+
+    #[test]
+    fn test_kanji_to_reading_nihongo() {
+        let service = TranslationService::new().unwrap();
+        let text = "日本語";
+        let result = service.get_furigana(text).unwrap();
+
+        assert!(result.is_some(), "Should return Some reading for 日本語");
+        let reading = result.unwrap();
+
+        println!("Reading for '日本語': '{}'", reading);
+
+        // Should be "にほんご"
+        assert!(
+            reading == "にほんご",
+            "Expected にほんご, got: {}",
+            reading
+        );
+    }
+
+    #[test]
+    fn test_kanji_to_reading_hon() {
+        let service = TranslationService::new().unwrap();
+        let text = "本";
+        let result = service.get_furigana(text).unwrap();
+
+        assert!(result.is_some(), "Should return Some reading for 本");
+        let reading = result.unwrap();
+
+        println!("Reading for '本': '{}'", reading);
+
+        // Should be "ほん" (most common reading)
+        assert!(
+            reading.contains("ほん"),
+            "Expected reading containing ほん, got: {}",
+            reading
+        );
     }
 
     #[test]

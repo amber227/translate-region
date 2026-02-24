@@ -1,12 +1,12 @@
 use anyhow::Result;
 use image::DynamicImage;
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use translate_region::{
     screenshot,
     ocr::OcrProcessor,
-    translation::TranslationService,
-    display::{DisplayWindow, DisplayContent},
+    translation::{TranslationService, Language},
+    display::{DisplayWindow, DisplayContent, LanguageMode},
     ipc,
 };
 
@@ -46,8 +46,12 @@ fn main() -> Result<()> {
     let translator = Arc::new(TranslationService::new()?);
     println!("Translator initialized.\n");
 
-    // Step 4: Process the first image
-    let content = process_image(&image, &ocr, &translator)?;
+    // Step 4: Set up language mode management
+    let language_mode = Arc::new(Mutex::new(LanguageMode::AutoDetect));
+    let (mode_tx, mode_rx) = mpsc::channel();
+
+    // Process the first image with auto-detect mode
+    let content = process_image(&image, &ocr, &translator, LanguageMode::AutoDetect)?;
 
     // Step 5: Set up background processing for incoming images
     let (content_tx, content_rx) = mpsc::channel();
@@ -55,11 +59,20 @@ fn main() -> Result<()> {
     // Clone Arc references for the processing thread
     let ocr_clone = Arc::clone(&ocr);
     let translator_clone = Arc::clone(&translator);
+    let language_mode_clone = Arc::clone(&language_mode);
 
     thread::spawn(move || {
         for incoming_image in image_rx {
             println!("\n[Background] Received image from another instance");
-            match process_image(&incoming_image, &ocr_clone, &translator_clone) {
+
+            // Check for language mode updates
+            while let Ok(new_mode) = mode_rx.try_recv() {
+                *language_mode_clone.lock().unwrap() = new_mode;
+                println!("[Background] Language mode updated to: {}", new_mode.to_string());
+            }
+
+            let current_mode = *language_mode_clone.lock().unwrap();
+            match process_image(&incoming_image, &ocr_clone, &translator_clone, current_mode) {
                 Ok(content) => {
                     println!("[Background] Processing complete, updating window");
                     let _ = content_tx.send(content);
@@ -71,11 +84,11 @@ fn main() -> Result<()> {
 
     // Step 6: Display results in floating window
     println!("Opening display window...");
-    println!("(Press '+' to increase font size, '-' to decrease)");
+    println!("(Press 'c' to change language mode, '+/-' for font size, 'j/k' for history)");
     println!("(Close the window to exit)\n");
 
     let mut window = DisplayWindow::new()?;
-    window.show(content, Some(content_rx))?;
+    window.show(content, Some(content_rx), Some(mode_tx))?;
 
     // Clean up when window closes
     drop(cleanup_guard);
@@ -88,15 +101,31 @@ fn process_image(
     image: &DynamicImage,
     ocr: &OcrProcessor,
     translator: &TranslationService,
+    language_mode: LanguageMode,
 ) -> Result<DisplayContent> {
-    println!("Processing image...");
+    println!("Processing image with mode: {}...", language_mode.to_string());
 
-    let ocr_result = ocr.process_image(image)?;
+    // Get language-specific parameters
+    let ocr_lang = if language_mode == LanguageMode::AutoDetect {
+        None
+    } else {
+        Some(language_mode.tesseract_lang())
+    };
+
+    let translation_lang = match language_mode {
+        LanguageMode::AutoDetect => None,
+        LanguageMode::Japanese => Some(Language::Japanese),
+        LanguageMode::Chinese => Some(Language::Chinese),
+        LanguageMode::English => Some(Language::Other("English".to_string())),
+        LanguageMode::Spanish => Some(Language::Other("Spanish".to_string())),
+    };
+
+    let ocr_result = ocr.process_image(image, ocr_lang)?;
     println!("  Detected text: '{}'", ocr_result.text);
     println!("  Confidence: {:.2}", ocr_result.confidence);
 
     println!("Translating...");
-    let result = translator.translate(&ocr_result.text)?;
+    let result = translator.translate_with_mode(&ocr_result.text, translation_lang)?;
 
     let language_str = match &result.language {
         translate_region::translation::Language::Japanese => "Japanese",

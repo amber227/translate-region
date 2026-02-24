@@ -3,6 +3,37 @@ use eframe::egui;
 use serde::{Deserialize, Serialize};
 use std::sync::mpsc;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LanguageMode {
+    AutoDetect,
+    Japanese,
+    Chinese,
+    English,
+    Spanish,
+}
+
+impl LanguageMode {
+    pub fn to_string(&self) -> &str {
+        match self {
+            LanguageMode::AutoDetect => "Auto-detect",
+            LanguageMode::Japanese => "Japanese",
+            LanguageMode::Chinese => "Chinese",
+            LanguageMode::English => "English",
+            LanguageMode::Spanish => "Spanish",
+        }
+    }
+
+    pub fn tesseract_lang(&self) -> &str {
+        match self {
+            LanguageMode::AutoDetect => "jpn+chi_sim+chi_tra+eng",
+            LanguageMode::Japanese => "jpn",
+            LanguageMode::Chinese => "chi_sim+chi_tra",
+            LanguageMode::English => "eng",
+            LanguageMode::Spanish => "spa",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DisplayContent {
     pub original_text: String,
@@ -26,7 +57,12 @@ impl DisplayWindow {
         })
     }
 
-    pub fn show(&mut self, content: DisplayContent, update_rx: Option<mpsc::Receiver<DisplayContent>>) -> Result<()> {
+    pub fn show(
+        &mut self,
+        content: DisplayContent,
+        update_rx: Option<mpsc::Receiver<DisplayContent>>,
+        mode_tx: Option<mpsc::Sender<LanguageMode>>,
+    ) -> Result<()> {
         self.content = content.clone();
 
         // Initial window size - change this to set default size
@@ -50,7 +86,7 @@ impl DisplayWindow {
             options,
             Box::new(move |cc| {
                 setup_custom_fonts(&cc.egui_ctx);
-                Ok(Box::new(TranslationApp::new(content, INITIAL_WIDTH, INITIAL_HEIGHT, update_rx)))
+                Ok(Box::new(TranslationApp::new(content, INITIAL_WIDTH, INITIAL_HEIGHT, update_rx, mode_tx)))
             }),
         )
         .map_err(|e| anyhow::anyhow!("Failed to run display window: {}", e))
@@ -117,19 +153,31 @@ fn setup_custom_fonts(ctx: &egui::Context) {
 struct TranslationApp {
     content: DisplayContent,
     font_size: f32,
-    window_width: f32,
-    window_height: f32,
     update_rx: Option<mpsc::Receiver<DisplayContent>>,
+    mode_tx: Option<mpsc::Sender<LanguageMode>>,
+    history: Vec<DisplayContent>,
+    current_index: usize,
+    language_mode: LanguageMode,
+    command_menu_open: bool,
 }
 
 impl TranslationApp {
-    fn new(content: DisplayContent, width: f32, height: f32, update_rx: Option<mpsc::Receiver<DisplayContent>>) -> Self {
+    fn new(
+        content: DisplayContent,
+        _width: f32,
+        _height: f32,
+        update_rx: Option<mpsc::Receiver<DisplayContent>>,
+        mode_tx: Option<mpsc::Sender<LanguageMode>>,
+    ) -> Self {
         Self {
-            content,
+            content: content.clone(),
             font_size: 16.0,
-            window_width: width,
-            window_height: height,
             update_rx,
+            mode_tx,
+            history: vec![content],
+            current_index: 0,
+            language_mode: LanguageMode::AutoDetect,
+            command_menu_open: false,
         }
     }
 }
@@ -142,89 +190,179 @@ impl eframe::App for TranslationApp {
             ctx.request_repaint();
 
             if let Ok(new_content) = rx.try_recv() {
+                // Add new content to history
+                self.history.push(new_content.clone());
+                self.current_index = self.history.len() - 1;
                 self.content = new_content;
             }
         }
 
-        let mut size_changed = false;
-
-        // Handle keyboard input for vim-style resizing and font size control
+        // Handle keyboard input
         ctx.input(|i| {
-            // Vim-style window resizing (h/j/k/l)
-            if i.key_pressed(egui::Key::H) {
-                self.window_width = (self.window_width - 20.0).max(200.0);
-                size_changed = true;
-            }
-            if i.key_pressed(egui::Key::L) {
-                self.window_width = (self.window_width + 20.0).min(1200.0);
-                size_changed = true;
-            }
-            if i.key_pressed(egui::Key::J) {
-                self.window_height = (self.window_height - 20.0).max(200.0);
-                size_changed = true;
-            }
-            if i.key_pressed(egui::Key::K) {
-                self.window_height = (self.window_height + 20.0).min(1000.0);
-                size_changed = true;
-            }
+            if self.command_menu_open {
+                // Command menu is open - handle menu selections
+                let mut new_mode = None;
 
-            // Font size controls (+/-)
-            if i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals) {
-                self.font_size = (self.font_size + 2.0).min(32.0);
-            }
-            if i.key_pressed(egui::Key::Minus) {
-                self.font_size = (self.font_size - 2.0).max(8.0);
+                if i.key_pressed(egui::Key::A) {
+                    new_mode = Some(LanguageMode::AutoDetect);
+                } else if i.key_pressed(egui::Key::J) {
+                    new_mode = Some(LanguageMode::Japanese);
+                } else if i.key_pressed(egui::Key::C) {
+                    new_mode = Some(LanguageMode::Chinese);
+                } else if i.key_pressed(egui::Key::E) {
+                    new_mode = Some(LanguageMode::English);
+                } else if i.key_pressed(egui::Key::S) {
+                    new_mode = Some(LanguageMode::Spanish);
+                } else if i.key_pressed(egui::Key::Escape) {
+                    self.command_menu_open = false;
+                }
+
+                if let Some(mode) = new_mode {
+                    self.language_mode = mode;
+                    self.command_menu_open = false;
+                    // Send language mode update to processing thread
+                    if let Some(ref tx) = self.mode_tx {
+                        let _ = tx.send(mode);
+                    }
+                }
+            } else {
+                // Normal mode
+
+                // Open command menu with 'c'
+                if i.key_pressed(egui::Key::C) {
+                    self.command_menu_open = true;
+                }
+
+                // History navigation with j/k keys
+                if i.key_pressed(egui::Key::J) {
+                    // j = go backward in history (older)
+                    if self.current_index > 0 {
+                        self.current_index -= 1;
+                        self.content = self.history[self.current_index].clone();
+                    }
+                }
+                if i.key_pressed(egui::Key::K) {
+                    // k = go forward in history (newer)
+                    if self.current_index < self.history.len() - 1 {
+                        self.current_index += 1;
+                        self.content = self.history[self.current_index].clone();
+                    }
+                }
+
+                // Font size controls (+/-)
+                if i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals) {
+                    self.font_size = (self.font_size + 2.0).min(32.0);
+                }
+                if i.key_pressed(egui::Key::Minus) {
+                    self.font_size = (self.font_size - 2.0).max(8.0);
+                }
             }
         });
 
-        // Apply window size changes only when needed
-        if size_changed {
-            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
-                self.window_width,
-                self.window_height,
-            )));
-        }
-
         egui::CentralPanel::default().show(ctx, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
-                ui.add_space(10.0);
+                if self.command_menu_open {
+                    // Command menu is open - show only the menu (Emacs Transient-style)
+                    ui.add_space(20.0);
 
-                // Original text section
-                ui.add_space(5.0);
-                ui.label(
-                    egui::RichText::new(&self.content.original_text)
-                        .size(self.font_size + 2.0)
-                );
-                ui.add_space(7.0);
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            egui::RichText::new("Select Language Mode:")
+                                .size(self.font_size + 4.0)
+                                .strong()
+                        );
+                    });
 
-                // Pronunciation section (if available)
-                if let Some(pronunciation) = &self.content.pronunciation {
+                    ui.add_space(20.0);
+
+                    // Show options with key bindings
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new("[a]").size(self.font_size).monospace().strong());
+                        ui.label(egui::RichText::new("Auto-detect").size(self.font_size));
+                    });
+                    ui.add_space(8.0);
+
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new("[j]").size(self.font_size).monospace().strong());
+                        ui.label(egui::RichText::new("Japanese").size(self.font_size));
+                    });
+                    ui.add_space(8.0);
+
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new("[c]").size(self.font_size).monospace().strong());
+                        ui.label(egui::RichText::new("Chinese").size(self.font_size));
+                    });
+                    ui.add_space(8.0);
+
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new("[e]").size(self.font_size).monospace().strong());
+                        ui.label(egui::RichText::new("English").size(self.font_size));
+                    });
+                    ui.add_space(8.0);
+
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new("[s]").size(self.font_size).monospace().strong());
+                        ui.label(egui::RichText::new("Spanish").size(self.font_size));
+                    });
+
+                    ui.add_space(20.0);
+                    ui.label(
+                        egui::RichText::new("[ESC] Cancel")
+                            .size(self.font_size - 2.0)
+                            .weak()
+                    );
+                } else {
+                    // Normal mode - show translation content
+                    ui.add_space(10.0);
+
+                    // Original text section
                     ui.add_space(5.0);
                     ui.label(
-                        egui::RichText::new(pronunciation)
-                            .size(self.font_size)
+                        egui::RichText::new(&self.content.original_text)
+                            .size(self.font_size + 2.0)
                     );
                     ui.add_space(7.0);
-                }
 
-                // Translation section (if available)
-                if let Some(translation) = &self.content.translation {
-                    ui.add_space(5.0);
-                    ui.label(
-                        egui::RichText::new(translation)
-                            .size(self.font_size - 2.0)
-                    );
+                    // Pronunciation section (if available)
+                    if let Some(pronunciation) = &self.content.pronunciation {
+                        ui.add_space(5.0);
+                        ui.label(
+                            egui::RichText::new(pronunciation)
+                                .size(self.font_size)
+                        );
+                        ui.add_space(7.0);
+                    }
+
+                    // Translation section (if available)
+                    if let Some(translation) = &self.content.translation {
+                        ui.add_space(5.0);
+                        ui.label(
+                            egui::RichText::new(translation)
+                                .size(self.font_size - 2.0)
+                        );
+                        ui.add_space(10.0);
+                    }
+
+                    // Show current language mode at bottom
                     ui.add_space(10.0);
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new("Mode:")
+                                .size(10.0)
+                                .weak()
+                        );
+                        ui.label(
+                            egui::RichText::new(self.language_mode.to_string())
+                                .size(10.0)
+                        );
+                        ui.label(
+                            egui::RichText::new("• [c] change mode")
+                                .size(10.0)
+                                .weak()
+                        );
+                    });
                 }
-
-                // // Show keyboard shortcuts hint at bottom
-                // ui.add_space(10.0);
-                // ui.separator();
-                // ui.label(
-                //     egui::RichText::new("Keys: h/j/k/l resize • +/- font size")
-                //         .size(10.0)
-                //         .weak()
-                // );
             });
         });
     }

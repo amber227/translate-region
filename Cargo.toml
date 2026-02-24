@@ -20,6 +20,8 @@ reqwest = { version = "0.12", default-features = false, features = ["blocking", 
 pinyin = "0.10"
 wana_kana = "3.0"
 urlencoding = "2.1"
+jmdict-furigana = "0.1"
+lindera = { version = "2.2", features = ["embed-ipadic"] }
 
 # Display window
 eframe = { version = "0.30", default-features = false, features = ["wgpu", "wayland"] }

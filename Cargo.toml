@@ -23,6 +23,7 @@ urlencoding = "2.1"
 jmdict-furigana = "0.1"
 lindera = { version = "2.2", features = ["embed-ipadic", "embed-cc-cedict"] }
 jmdict = "2.0"
+kanji_hanzi_converter = "0.2"
 
 # Display window
 eframe = { version = "0.30", default-features = false, features = ["wgpu", "wayland"] }

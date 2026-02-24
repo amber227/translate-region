@@ -62,6 +62,7 @@ impl DisplayWindow {
         content: DisplayContent,
         update_rx: Option<mpsc::Receiver<DisplayContent>>,
         mode_tx: Option<mpsc::Sender<LanguageMode>>,
+        retranslate_tx: Option<mpsc::Sender<(LanguageMode, String)>>,
     ) -> Result<()> {
         self.content = content.clone();
 
@@ -86,7 +87,7 @@ impl DisplayWindow {
             options,
             Box::new(move |cc| {
                 setup_custom_fonts(&cc.egui_ctx);
-                Ok(Box::new(TranslationApp::new(content, INITIAL_WIDTH, INITIAL_HEIGHT, update_rx, mode_tx)))
+                Ok(Box::new(TranslationApp::new(content, INITIAL_WIDTH, INITIAL_HEIGHT, update_rx, mode_tx, retranslate_tx)))
             }),
         )
         .map_err(|e| anyhow::anyhow!("Failed to run display window: {}", e))
@@ -155,6 +156,7 @@ struct TranslationApp {
     font_size: f32,
     update_rx: Option<mpsc::Receiver<DisplayContent>>,
     mode_tx: Option<mpsc::Sender<LanguageMode>>,
+    retranslate_tx: Option<mpsc::Sender<(LanguageMode, String)>>,
     history: Vec<DisplayContent>,
     current_index: usize,
     language_mode: LanguageMode,
@@ -168,17 +170,45 @@ impl TranslationApp {
         _height: f32,
         update_rx: Option<mpsc::Receiver<DisplayContent>>,
         mode_tx: Option<mpsc::Sender<LanguageMode>>,
+        retranslate_tx: Option<mpsc::Sender<(LanguageMode, String)>>,
     ) -> Self {
         Self {
             content: content.clone(),
             font_size: 16.0,
             update_rx,
             mode_tx,
+            retranslate_tx,
             history: vec![content],
             current_index: 0,
             language_mode: LanguageMode::AutoDetect,
             command_menu_open: false,
         }
+    }
+
+    /// Check if we should re-translate the current text when changing language mode
+    /// Returns true if:
+    /// - Text is all CJK characters (no kana)
+    /// - Switching between Japanese and Chinese modes
+    fn should_retranslate_on_mode_change(&self, new_mode: LanguageMode) -> bool {
+        use crate::translation::is_all_cjk;
+
+        // Only re-translate if switching between Japanese and Chinese
+        let is_jp_cn_switch = matches!(
+            (self.language_mode, new_mode),
+            (LanguageMode::Japanese, LanguageMode::Chinese)
+                | (LanguageMode::Chinese, LanguageMode::Japanese)
+                | (LanguageMode::AutoDetect, LanguageMode::Japanese)
+                | (LanguageMode::AutoDetect, LanguageMode::Chinese)
+                | (LanguageMode::Japanese, LanguageMode::AutoDetect)
+                | (LanguageMode::Chinese, LanguageMode::AutoDetect)
+        );
+
+        if !is_jp_cn_switch {
+            return false;
+        }
+
+        // Check if text is all CJK (no kana, which would indicate it's definitely Japanese)
+        is_all_cjk(&self.content.original_text)
     }
 }
 
@@ -218,12 +248,24 @@ impl eframe::App for TranslationApp {
                 }
 
                 if let Some(mode) = new_mode {
-                    self.language_mode = mode;
                     self.command_menu_open = false;
-                    // Send language mode update to processing thread
-                    if let Some(ref tx) = self.mode_tx {
-                        let _ = tx.send(mode);
+
+                    // Check if we should re-translate the current text
+                    let should_retranslate = self.should_retranslate_on_mode_change(mode);
+
+                    if should_retranslate {
+                        // Re-translate current text with new language mode
+                        if let Some(ref tx) = self.retranslate_tx {
+                            let _ = tx.send((mode, self.content.original_text.clone()));
+                        }
+                    } else {
+                        // Just update the mode for future translations
+                        if let Some(ref tx) = self.mode_tx {
+                            let _ = tx.send(mode);
+                        }
                     }
+
+                    self.language_mode = mode;
                 }
             } else {
                 // Normal mode

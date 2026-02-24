@@ -333,6 +333,32 @@ fn is_kanji(c: char) -> bool {
     )
 }
 
+/// Check if text is all CJK characters (no kana)
+/// Returns true if all non-whitespace characters are CJK ideographs
+pub fn is_all_cjk(text: &str) -> bool {
+    text.chars()
+        .filter(|c| !c.is_whitespace() && !c.is_ascii_punctuation())
+        .all(|c| is_kanji(c))
+}
+
+/// Convert text between Japanese and Chinese character sets
+/// Converts to Simplified Chinese by default
+pub fn convert_to_language(text: &str, target_language: &Language) -> String {
+    use kanji_hanzi_converter::{convert_to_japanese_kanji, convert_to_simplified_chinese};
+
+    match target_language {
+        Language::Chinese => {
+            // Convert Japanese Kanji → Simplified Chinese
+            convert_to_simplified_chinese(text)
+        }
+        Language::Japanese => {
+            // Convert Chinese → Japanese Kanji
+            convert_to_japanese_kanji(text)
+        }
+        Language::Other(_) => text.to_string(),
+    }
+}
+
 impl Default for TranslationService {
     fn default() -> Self {
         Self::new().expect("Failed to create default translation service")
@@ -767,5 +793,62 @@ mod tests {
         let translation = result.unwrap();
         println!("Translation for '你好': {}", translation);
         assert!(!translation.is_empty());
+    }
+
+    #[test]
+    fn test_is_all_cjk() {
+        // All CJK ideographs - should return true (could be Japanese or Chinese)
+        assert!(is_all_cjk("漢字"));
+        assert!(is_all_cjk("中国"));
+        assert!(is_all_cjk("日本"));
+        assert!(is_all_cjk("日本語")); // All kanji, no kana
+
+        // Contains hiragana - should return false (definitely Japanese)
+        assert!(!is_all_cjk("ひらがな"));
+        assert!(!is_all_cjk("漢字です")); // "です" has hiragana
+        assert!(!is_all_cjk("食べる")); // "べる" has hiragana
+
+        // Contains katakana - should return false (definitely Japanese)
+        assert!(!is_all_cjk("カタカナ"));
+        assert!(!is_all_cjk("漢字カタカナ"));
+
+        // Contains ASCII - should return false
+        assert!(!is_all_cjk("Hello"));
+        assert!(!is_all_cjk("漢字ABC"));
+
+        // Mixed CJK and whitespace - should return true (whitespace is ignored)
+        assert!(is_all_cjk("漢 字"));
+        assert!(is_all_cjk("中 国 人"));
+    }
+
+    #[test]
+    fn test_convert_to_language_japanese_to_chinese() {
+        let text = "漢字"; // Japanese Kanji
+        let result = convert_to_language(text, &Language::Chinese);
+
+        println!("Japanese '{}' → Chinese '{}'", text, result);
+
+        // Should convert to Chinese characters (may or may not change, depending on the character)
+        assert!(!result.is_empty());
+    }
+
+    #[test]
+    fn test_convert_to_language_chinese_to_japanese() {
+        let text = "汉字"; // Simplified Chinese
+        let result = convert_to_language(text, &Language::Japanese);
+
+        println!("Chinese '{}' → Japanese '{}'", text, result);
+
+        // Should convert to Japanese Kanji
+        assert!(!result.is_empty());
+    }
+
+    #[test]
+    fn test_convert_to_language_preserves_other() {
+        let text = "Hello";
+        let result = convert_to_language(text, &Language::Other("English".to_string()));
+
+        // Should not change non-CJK text
+        assert_eq!(result, text);
     }
 }

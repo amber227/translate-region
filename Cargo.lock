@@ -2393,6 +2393,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "kanji_hanzi_converter"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "55ddce4f6964e83131830a2f1d785a0a3859e66d0dd99434370dfb2925430bcf"
+dependencies = [
+ "fnv",
+ "once_cell",
+]
+
+[[package]]
 name = "khronos-egl"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5113,6 +5123,7 @@ dependencies = [
  "imageproc",
  "jmdict",
  "jmdict-furigana",
+ "kanji_hanzi_converter",
  "lindera",
  "pinyin",
  "reqwest 0.12.28",

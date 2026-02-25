@@ -160,11 +160,17 @@ impl ApplicationHandler for ScreenshotApp {
 
 pub fn select_region() -> Result<Region> {
     // Try slurp first (Wayland-native region selector)
-    if let Ok(region) = select_region_with_slurp() {
-        return Ok(region);
+    match select_region_with_slurp() {
+        Ok(region) => return Ok(region),
+        Err(e) => {
+            // Check if user cancelled (exit code 1 from slurp)
+            if e.to_string().contains("Selection cancelled") {
+                anyhow::bail!("Selection cancelled by user");
+            }
+            // Otherwise, fall back to built-in selection
+            println!("slurp not available, falling back to built-in selection...");
+        }
     }
-
-    println!("slurp not available, falling back to built-in selection...");
 
     // Fallback to winit-based selection
     let state = Arc::new(Mutex::new(SelectionState::default()));
@@ -195,6 +201,10 @@ fn select_region_with_slurp() -> Result<Region> {
         .context("Failed to run slurp")?;
 
     if !output.status.success() {
+        // Exit code 1 typically means user cancelled (pressed Escape)
+        if output.status.code() == Some(1) {
+            anyhow::bail!("Selection cancelled by user");
+        }
         anyhow::bail!("slurp exited with error");
     }
 

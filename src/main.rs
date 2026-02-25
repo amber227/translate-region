@@ -11,25 +11,14 @@ use translate_region::{
 };
 
 fn main() -> Result<()> {
-    println!("Translate Region - Starting...\n");
-
     // Step 1: Select and capture screen region
-    println!("Select a region to translate...");
     let region = screenshot::select_region()?;
-    println!("Region selected: {}x{} at ({}, {})",
-             region.width, region.height, region.x, region.y);
-
     let image = screenshot::capture_region(region)?;
-    println!("Screenshot captured: {}x{}\n", image.width(), image.height());
 
     // Step 2: Check if an existing instance is running BEFORE initializing OCR
     if ipc::send_to_existing_instance(&image)? {
-        println!("Sent image to existing instance for processing. Exiting.");
         return Ok(());
     }
-
-    // No existing instance - we are the first one
-    println!("Starting new instance...");
 
     // Set up cleanup handler
     let cleanup_guard = CleanupGuard;
@@ -38,13 +27,8 @@ fn main() -> Result<()> {
     let image_rx = ipc::start_ipc_server()?;
 
     // Step 3: Initialize OCR and translation (only happens once - in first instance!)
-    println!("Initializing OCR...");
     let ocr = Arc::new(OcrProcessor::new()?);
-    println!("OCR initialized.");
-
-    println!("Initializing translator...");
     let translator = Arc::new(TranslationService::new()?);
-    println!("Translator initialized.\n");
 
     // Step 4: Set up language mode management
     let language_mode = Arc::new(Mutex::new(LanguageMode::AutoDetect));
@@ -69,37 +53,23 @@ fn main() -> Result<()> {
         loop {
             // Check for re-translation requests (non-blocking)
             while let Ok((new_mode, text)) = retranslate_rx.try_recv() {
-                println!("\n[Background] Re-translation requested for mode: {}", new_mode.to_string());
-
-                // Update language mode
                 *language_mode_clone.lock().unwrap() = new_mode;
 
-                match process_text(&text, &translator_clone, new_mode) {
-                    Ok(content) => {
-                        println!("[Background] Re-translation complete, updating window");
-                        let _ = content_tx_clone.send(content);
-                    }
-                    Err(e) => eprintln!("[Background] Error re-translating text: {}", e),
+                if let Ok(content) = process_text(&text, &translator_clone, new_mode) {
+                    let _ = content_tx_clone.send(content);
                 }
             }
 
             // Check for language mode updates (non-blocking)
             while let Ok(new_mode) = mode_rx.try_recv() {
                 *language_mode_clone.lock().unwrap() = new_mode;
-                println!("[Background] Language mode updated to: {}", new_mode.to_string());
             }
 
             // Check for incoming images (blocking)
             if let Ok(incoming_image) = image_rx.try_recv() {
-                println!("\n[Background] Received image from another instance");
-
                 let current_mode = *language_mode_clone.lock().unwrap();
-                match process_image(&incoming_image, &ocr_clone, &translator_clone, current_mode) {
-                    Ok(content) => {
-                        println!("[Background] Processing complete, updating window");
-                        let _ = content_tx_clone.send(content);
-                    }
-                    Err(e) => eprintln!("[Background] Error processing image: {}", e),
+                if let Ok(content) = process_image(&incoming_image, &ocr_clone, &translator_clone, current_mode) {
+                    let _ = content_tx_clone.send(content);
                 }
             }
 
@@ -109,10 +79,6 @@ fn main() -> Result<()> {
     });
 
     // Step 6: Display results in floating window
-    println!("Opening display window...");
-    println!("(Press 'c' to change language mode, '+/-' for font size, 'j/k' for history)");
-    println!("(Close the window to exit)\n");
-
     let mut window = DisplayWindow::new()?;
     window.show(content, Some(content_rx), Some(mode_tx), Some(retranslate_tx))?;
 
@@ -129,8 +95,6 @@ fn process_image(
     translator: &TranslationService,
     language_mode: LanguageMode,
 ) -> Result<DisplayContent> {
-    println!("Processing image with mode: {}...", language_mode.to_string());
-
     // Get language-specific parameters
     let ocr_lang = if language_mode == LanguageMode::AutoDetect {
         None
@@ -147,12 +111,9 @@ fn process_image(
     };
 
     let ocr_result = ocr.process_image(image, ocr_lang)?;
-    println!("  Detected text: '{}'", ocr_result.text);
-    println!("  Confidence: {:.2}", ocr_result.confidence);
 
     // Check if no text was recognized
     if ocr_result.text.trim().is_empty() {
-        println!("  No text recognized");
         return Ok(DisplayContent {
             original_text: "No text recognized".to_string(),
             pronunciation: None,
@@ -161,24 +122,9 @@ fn process_image(
     }
 
     // Copy OCR'd text to clipboard
-    if let Err(e) = copy_to_clipboard(&ocr_result.text) {
-        eprintln!("  Warning: Failed to copy to clipboard: {}", e);
-    } else {
-        println!("  Copied to clipboard");
-    }
+    let _ = copy_to_clipboard(&ocr_result.text);
 
-    println!("Translating...");
     let result = translator.translate_with_mode(&ocr_result.text, translation_lang)?;
-
-    let language_str = match &result.language {
-        translate_region::translation::Language::Japanese => "Japanese",
-        translate_region::translation::Language::Chinese => "Chinese",
-        translate_region::translation::Language::Other(s) => s.as_str(),
-    };
-
-    println!("  Language: {}", language_str);
-    println!("  Pronunciation: {}", result.pronunciation.as_deref().unwrap_or("N/A"));
-    println!("  Translation: {}", result.translation.as_deref().unwrap_or("N/A"));
 
     Ok(DisplayContent {
         original_text: result.original_text,
@@ -195,8 +141,6 @@ fn process_text(
     language_mode: LanguageMode,
 ) -> Result<DisplayContent> {
     use translate_region::translation::{convert_to_language, is_all_cjk};
-
-    println!("Re-translating text with mode: {}...", language_mode.to_string());
 
     let translation_lang = match language_mode {
         LanguageMode::AutoDetect => None,
@@ -217,19 +161,7 @@ fn process_text(
         text.to_string()
     };
 
-    println!("  Text: '{}' → '{}'", text, converted_text);
-
     let result = translator.translate_with_mode(&converted_text, translation_lang)?;
-
-    let language_str = match &result.language {
-        Language::Japanese => "Japanese",
-        Language::Chinese => "Chinese",
-        Language::Other(s) => s.as_str(),
-    };
-
-    println!("  Language: {}", language_str);
-    println!("  Pronunciation: {}", result.pronunciation.as_deref().unwrap_or("N/A"));
-    println!("  Translation: {}", result.translation.as_deref().unwrap_or("N/A"));
 
     Ok(DisplayContent {
         original_text: result.original_text,

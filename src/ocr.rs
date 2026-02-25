@@ -95,11 +95,6 @@ impl OcrProcessor {
         let (det_path, rec_path, charset_path) = ensure_models()
             .context("Failed to locate models")?;
 
-        println!("Model paths:");
-        println!("  Detection: {:?}", det_path);
-        println!("  Recognition: {:?}", rec_path);
-        println!("  Charset: {:?}", charset_path);
-
         // Verify models exist
         if !det_path.exists() {
             anyhow::bail!("Detection model not found at {:?}", det_path);
@@ -112,7 +107,6 @@ impl OcrProcessor {
         }
 
         // Try Vulkan backend first for GPU acceleration
-        println!("Attempting to initialize OCR with Vulkan backend...");
         let config = OcrEngineConfig::new()
             .with_backend(Backend::Vulkan);
 
@@ -124,15 +118,9 @@ impl OcrProcessor {
         );
 
         let engine = match engine_result {
-            Ok(engine) => {
-                println!("Successfully initialized with Vulkan backend");
-                engine
-            }
-            Err(e) => {
-                eprintln!("Vulkan backend failed: {}", e);
-                eprintln!("Falling back to CPU backend...");
-
-                // Fall back to CPU backend
+            Ok(engine) => engine,
+            Err(_) => {
+                // Fall back to CPU backend silently
                 let config = OcrEngineConfig::new()
                     .with_backend(Backend::CPU);
 
@@ -153,18 +141,6 @@ impl OcrProcessor {
         let (width, height) = image.dimensions();
         let is_vertical = height as f32 / width as f32 > 1.5;
 
-        println!("OCR: Image {}x{}, is_vertical: {}", width, height, is_vertical);
-
-        // Save debug image
-        if let Some(debug_dir) = dirs::cache_dir() {
-            let debug_path = debug_dir.join("translate-region").join("debug_ocr_input.png");
-            if let Err(e) = image.save(&debug_path) {
-                eprintln!("Failed to save debug image: {}", e);
-            } else {
-                println!("OCR: Saved input image to {:?}", debug_path);
-            }
-        }
-
         // Try multiple rotations for vertical text
         // PaddleOCR is trained primarily on horizontal text
         let mut best_result = None;
@@ -172,35 +148,20 @@ impl OcrProcessor {
 
         let rotations = if is_vertical {
             vec![
-                ("90° CCW", image.rotate270()),
-                ("90° CW", image.rotate90()),
-                ("no rotation", image.clone()),
+                image.rotate270(), // 90° CCW
+                image.rotate90(),  // 90° CW
+                image.clone(),     // no rotation
             ]
         } else {
-            vec![("no rotation", image.clone())]
+            vec![image.clone()]
         };
 
-        for (rotation_name, processed_image) in rotations {
-            println!("OCR: Trying {} ({}x{})", rotation_name,
-                     processed_image.width(), processed_image.height());
-
-            // Save rotated image for debugging
-            if let Some(debug_dir) = dirs::cache_dir() {
-                let debug_path = debug_dir.join("translate-region")
-                    .join(format!("debug_ocr_{}.png", rotation_name.replace("°", "").replace(" ", "_")));
-                let _ = processed_image.save(&debug_path);
-            }
-
+        for processed_image in rotations {
             // Perform OCR recognition
             let results = match self.engine.recognize(&processed_image) {
                 Ok(r) => r,
-                Err(e) => {
-                    println!("OCR: Recognition failed for {}: {}", rotation_name, e);
-                    continue;
-                }
+                Err(_) => continue,
             };
-
-            println!("OCR:   Found {} text regions", results.len());
 
             if results.is_empty() {
                 continue;
@@ -210,9 +171,7 @@ impl OcrProcessor {
             let mut all_text = Vec::new();
             let mut confidences = Vec::new();
 
-            for (i, result) in results.iter().enumerate() {
-                println!("OCR:   Region {}: '{}' (confidence: {:.2})",
-                         i, result.text, result.confidence);
+            for result in results.iter() {
                 all_text.push(result.text.clone());
                 confidences.push(result.confidence);
             }
@@ -224,8 +183,6 @@ impl OcrProcessor {
                 all_text.join(" ")
             };
 
-            println!("OCR:   Combined: '{}' (avg confidence: {:.2})", text, avg_confidence);
-
             // Keep best result
             if avg_confidence > best_confidence {
                 best_confidence = avg_confidence;
@@ -235,7 +192,6 @@ impl OcrProcessor {
 
         let text = best_result.unwrap_or_default();
         let cleaned = Self::clean_ocr_text(&text, is_vertical);
-        println!("OCR: Final text: '{}' (confidence: {:.2})", cleaned, best_confidence);
 
         Ok(OcrResult {
             text: cleaned,

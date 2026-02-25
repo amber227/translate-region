@@ -13,6 +13,7 @@ pkgs.mkShell {
     pkg-config
     clang
     llvmPackages.libclang
+    cmake
 
     # System libraries
     xorg.libX11
@@ -52,10 +53,6 @@ pkgs.mkShell {
 
     # Screenshot tools
     slurp  # Wayland region selector
-
-    # Tesseract and leptonica (required for Rust bindings)
-    leptonica
-    tesseract
    ];
 
   LD_LIBRARY_PATH = with pkgs; lib.makeLibraryPath [
@@ -88,8 +85,6 @@ pkgs.mkShell {
     fontconfig
     freetype
     dbus
-    leptonica
-    tesseract
   ];
 
   FONTCONFIG_FILE = pkgs.makeFontsConf {

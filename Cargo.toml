@@ -9,8 +9,8 @@ screenshots = "0.8"
 winit = "0.30"
 image = "0.25"
 
-# OCR
-tesseract = "0.15"
+# OCR - PaddleOCR with MNN backend (supports Vulkan GPU acceleration)
+ocr-rs = "2.0"
 
 # Translation
 whatlang = "0.16"
@@ -34,6 +34,7 @@ font-kit = "0.14"
 anyhow = "1.0"
 thiserror = "1.0"
 arboard = { version = "3.4", features = ["wayland-data-control"] }
+dirs = "5.0"
 
 # Text rendering for tests
 imageproc = "0.25"
@@ -65,3 +66,7 @@ path = "src/bin/test_apis.rs"
 [[bin]]
 name = "test-ipc"
 path = "src/bin/test_ipc.rs"
+
+[[bin]]
+name = "test-ocr-init"
+path = "src/bin/test_ocr_init.rs"

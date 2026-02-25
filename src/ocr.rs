@@ -153,37 +153,94 @@ impl OcrProcessor {
         let (width, height) = image.dimensions();
         let is_vertical = height as f32 / width as f32 > 1.5;
 
-        // Perform OCR recognition
-        let results = self.engine.recognize(image)
-            .context("Failed to perform OCR recognition")?;
+        println!("OCR: Image {}x{}, is_vertical: {}", width, height, is_vertical);
 
-        // Extract text and calculate average confidence
-        let mut all_text = Vec::new();
-        let mut confidences = Vec::new();
-
-        for result in results {
-            all_text.push(result.text);
-            confidences.push(result.confidence);
+        // Save debug image
+        if let Some(debug_dir) = dirs::cache_dir() {
+            let debug_path = debug_dir.join("translate-region").join("debug_ocr_input.png");
+            if let Err(e) = image.save(&debug_path) {
+                eprintln!("Failed to save debug image: {}", e);
+            } else {
+                println!("OCR: Saved input image to {:?}", debug_path);
+            }
         }
 
-        let text = if is_vertical {
-            // For vertical text, reorder based on position
-            // TODO: Implement proper vertical text reordering if needed
-            all_text.join("")
+        // Try multiple rotations for vertical text
+        // PaddleOCR is trained primarily on horizontal text
+        let mut best_result = None;
+        let mut best_confidence = 0.0;
+
+        let rotations = if is_vertical {
+            vec![
+                ("90° CCW", image.rotate270()),
+                ("90° CW", image.rotate90()),
+                ("no rotation", image.clone()),
+            ]
         } else {
-            all_text.join(" ")
+            vec![("no rotation", image.clone())]
         };
 
-        let confidence = if confidences.is_empty() {
-            0.0
-        } else {
-            confidences.iter().sum::<f32>() / confidences.len() as f32
-        };
+        for (rotation_name, processed_image) in rotations {
+            println!("OCR: Trying {} ({}x{})", rotation_name,
+                     processed_image.width(), processed_image.height());
+
+            // Save rotated image for debugging
+            if let Some(debug_dir) = dirs::cache_dir() {
+                let debug_path = debug_dir.join("translate-region")
+                    .join(format!("debug_ocr_{}.png", rotation_name.replace("°", "").replace(" ", "_")));
+                let _ = processed_image.save(&debug_path);
+            }
+
+            // Perform OCR recognition
+            let results = match self.engine.recognize(&processed_image) {
+                Ok(r) => r,
+                Err(e) => {
+                    println!("OCR: Recognition failed for {}: {}", rotation_name, e);
+                    continue;
+                }
+            };
+
+            println!("OCR:   Found {} text regions", results.len());
+
+            if results.is_empty() {
+                continue;
+            }
+
+            // Extract text and calculate average confidence
+            let mut all_text = Vec::new();
+            let mut confidences = Vec::new();
+
+            for (i, result) in results.iter().enumerate() {
+                println!("OCR:   Region {}: '{}' (confidence: {:.2})",
+                         i, result.text, result.confidence);
+                all_text.push(result.text.clone());
+                confidences.push(result.confidence);
+            }
+
+            let avg_confidence = confidences.iter().sum::<f32>() / confidences.len() as f32;
+            let text = if is_vertical {
+                all_text.join("")
+            } else {
+                all_text.join(" ")
+            };
+
+            println!("OCR:   Combined: '{}' (avg confidence: {:.2})", text, avg_confidence);
+
+            // Keep best result
+            if avg_confidence > best_confidence {
+                best_confidence = avg_confidence;
+                best_result = Some(text);
+            }
+        }
+
+        let text = best_result.unwrap_or_default();
+        let cleaned = Self::clean_ocr_text(&text, is_vertical);
+        println!("OCR: Final text: '{}' (confidence: {:.2})", cleaned, best_confidence);
 
         Ok(OcrResult {
-            text: Self::clean_ocr_text(&text, is_vertical),
+            text: cleaned,
             is_vertical,
-            confidence,
+            confidence: best_confidence,
         })
     }
 

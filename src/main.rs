@@ -150,6 +150,13 @@ fn process_image(
     println!("  Detected text: '{}'", ocr_result.text);
     println!("  Confidence: {:.2}", ocr_result.confidence);
 
+    // Copy OCR'd text to clipboard
+    if let Err(e) = copy_to_clipboard(&ocr_result.text) {
+        eprintln!("  Warning: Failed to copy to clipboard: {}", e);
+    } else {
+        println!("  Copied to clipboard");
+    }
+
     println!("Translating...");
     let result = translator.translate_with_mode(&ocr_result.text, translation_lang)?;
 
@@ -228,4 +235,17 @@ impl Drop for CleanupGuard {
     fn drop(&mut self) {
         ipc::cleanup();
     }
+}
+
+/// Copy text to clipboard
+fn copy_to_clipboard(text: &str) -> Result<()> {
+    use arboard::Clipboard;
+
+    let mut clipboard = Clipboard::new()
+        .map_err(|e| anyhow::anyhow!("Failed to access clipboard: {}", e))?;
+
+    clipboard.set_text(text)
+        .map_err(|e| anyhow::anyhow!("Failed to set clipboard text: {}", e))?;
+
+    Ok(())
 }

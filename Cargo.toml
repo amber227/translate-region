@@ -33,6 +33,7 @@ font-kit = "0.14"
 # Utilities
 anyhow = "1.0"
 thiserror = "1.0"
+arboard = { version = "3.4", features = ["wayland-data-control"] }
 
 # Text rendering for tests
 imageproc = "0.25"

@@ -220,9 +220,11 @@ impl eframe::App for TranslationApp {
             ctx.request_repaint();
 
             if let Ok(new_content) = rx.try_recv() {
-                // Add new content to history
-                self.history.push(new_content.clone());
-                self.current_index = self.history.len() - 1;
+                // Only add to history if text was actually recognized
+                if new_content.original_text != "No text recognized" {
+                    self.history.push(new_content.clone());
+                    self.current_index = self.history.len() - 1;
+                }
                 self.content = new_content;
             }
         }

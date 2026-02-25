@@ -150,6 +150,16 @@ fn process_image(
     println!("  Detected text: '{}'", ocr_result.text);
     println!("  Confidence: {:.2}", ocr_result.confidence);
 
+    // Check if no text was recognized
+    if ocr_result.text.trim().is_empty() {
+        println!("  No text recognized");
+        return Ok(DisplayContent {
+            original_text: "No text recognized".to_string(),
+            pronunciation: None,
+            translation: None,
+        });
+    }
+
     // Copy OCR'd text to clipboard
     if let Err(e) = copy_to_clipboard(&ocr_result.text) {
         eprintln!("  Warning: Failed to copy to clipboard: {}", e);

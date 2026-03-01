@@ -37,11 +37,11 @@ fn main() -> Result<()> {
     // Set up re-translation request channel
     let (retranslate_tx, retranslate_rx) = mpsc::channel::<(LanguageMode, String)>();
 
-    // Process the first image with auto-detect mode
-    let content = process_image(&image, &ocr, &translator, LanguageMode::AutoDetect)?;
-
     // Step 5: Set up background processing for incoming images
     let (content_tx, content_rx) = mpsc::channel();
+
+    // Process the first image with auto-detect mode
+    let content = process_image(&image, &ocr, &translator, LanguageMode::AutoDetect, Some(&content_tx))?;
 
     // Clone Arc references for the processing thread
     let ocr_clone = Arc::clone(&ocr);
@@ -55,9 +55,8 @@ fn main() -> Result<()> {
             while let Ok((new_mode, text)) = retranslate_rx.try_recv() {
                 *language_mode_clone.lock().unwrap() = new_mode;
 
-                if let Ok(content) = process_text(&text, &translator_clone, new_mode) {
-                    let _ = content_tx_clone.send(content);
-                }
+                // process_text now sends updates directly through content_tx_clone
+                let _ = process_text(&text, &translator_clone, new_mode, Some(&content_tx_clone));
             }
 
             // Check for language mode updates (non-blocking)
@@ -68,9 +67,8 @@ fn main() -> Result<()> {
             // Check for incoming images (blocking)
             if let Ok(incoming_image) = image_rx.try_recv() {
                 let current_mode = *language_mode_clone.lock().unwrap();
-                if let Ok(content) = process_image(&incoming_image, &ocr_clone, &translator_clone, current_mode) {
-                    let _ = content_tx_clone.send(content);
-                }
+                // process_image now sends updates directly through content_tx_clone
+                let _ = process_image(&incoming_image, &ocr_clone, &translator_clone, current_mode, Some(&content_tx_clone));
             }
 
             // Small sleep to avoid busy-waiting
@@ -89,11 +87,13 @@ fn main() -> Result<()> {
 }
 
 /// Process an image: OCR → Translation → DisplayContent
+/// Sends incremental updates through the optional channel as each section becomes available
 fn process_image(
     image: &DynamicImage,
     ocr: &OcrProcessor,
     translator: &TranslationService,
     language_mode: LanguageMode,
+    update_tx: Option<&mpsc::Sender<DisplayContent>>,
 ) -> Result<DisplayContent> {
     // Get language-specific parameters
     let ocr_lang = if language_mode == LanguageMode::AutoDetect {
@@ -114,31 +114,64 @@ fn process_image(
 
     // Check if no text was recognized
     if ocr_result.text.trim().is_empty() {
-        return Ok(DisplayContent {
+        let content = DisplayContent {
             original_text: "No text recognized".to_string(),
             pronunciation: None,
             translation: None,
-        });
+        };
+        if let Some(tx) = update_tx {
+            let _ = tx.send(content.clone());
+        }
+        return Ok(content);
     }
 
     // Copy OCR'd text to clipboard
     let _ = copy_to_clipboard(&ocr_result.text);
 
-    let result = translator.translate_with_mode(&ocr_result.text, translation_lang)?;
+    // Step 1: Send OCR text immediately
+    let mut content = DisplayContent {
+        original_text: ocr_result.text.clone(),
+        pronunciation: None,
+        translation: None,
+    };
+    if let Some(tx) = update_tx {
+        let _ = tx.send(content.clone());
+    }
 
-    Ok(DisplayContent {
-        original_text: result.original_text,
-        pronunciation: result.pronunciation,
-        translation: result.translation,
-    })
+    // Step 2: Get and send pronunciation
+    let pronunciation = match translation_lang.as_ref().unwrap_or(&translator.detect_language(&ocr_result.text)) {
+        Language::Japanese => translator.get_furigana(&ocr_result.text).ok().flatten(),
+        Language::Chinese => translator.get_pinyin(&ocr_result.text).ok().flatten(),
+        Language::Other(_) => None,
+    };
+
+    if pronunciation.is_some() {
+        content.pronunciation = pronunciation.clone();
+        if let Some(tx) = update_tx {
+            let _ = tx.send(content.clone());
+        }
+    }
+
+    // Step 3: Get and send translation (this may be slow due to API call)
+    let detected_lang = translation_lang.unwrap_or_else(|| translator.detect_language(&ocr_result.text));
+    if let Ok(Some(translation)) = translator.get_translation(&ocr_result.text, &detected_lang) {
+        content.translation = Some(translation);
+        if let Some(tx) = update_tx {
+            let _ = tx.send(content.clone());
+        }
+    }
+
+    Ok(content)
 }
 
 /// Process text directly: Character Conversion → Translation → DisplayContent
 /// Used when re-translating existing text with a different language mode
+/// Sends incremental updates through the optional channel as each section becomes available
 fn process_text(
     text: &str,
     translator: &TranslationService,
     language_mode: LanguageMode,
+    update_tx: Option<&mpsc::Sender<DisplayContent>>,
 ) -> Result<DisplayContent> {
     use translate_region::translation::{convert_to_language, is_all_cjk};
 
@@ -161,13 +194,40 @@ fn process_text(
         text.to_string()
     };
 
-    let result = translator.translate_with_mode(&converted_text, translation_lang)?;
+    // Step 1: Send original/converted text immediately
+    let mut content = DisplayContent {
+        original_text: converted_text.clone(),
+        pronunciation: None,
+        translation: None,
+    };
+    if let Some(tx) = update_tx {
+        let _ = tx.send(content.clone());
+    }
 
-    Ok(DisplayContent {
-        original_text: result.original_text,
-        pronunciation: result.pronunciation,
-        translation: result.translation,
-    })
+    // Step 2: Get and send pronunciation
+    let pronunciation = match translation_lang.as_ref().unwrap_or(&translator.detect_language(&converted_text)) {
+        Language::Japanese => translator.get_furigana(&converted_text).ok().flatten(),
+        Language::Chinese => translator.get_pinyin(&converted_text).ok().flatten(),
+        Language::Other(_) => None,
+    };
+
+    if pronunciation.is_some() {
+        content.pronunciation = pronunciation.clone();
+        if let Some(tx) = update_tx {
+            let _ = tx.send(content.clone());
+        }
+    }
+
+    // Step 3: Get and send translation (this may be slow due to API call)
+    let detected_lang = translation_lang.unwrap_or_else(|| translator.detect_language(&converted_text));
+    if let Ok(Some(translation)) = translator.get_translation(&converted_text, &detected_lang) {
+        content.translation = Some(translation);
+        if let Some(tx) = update_tx {
+            let _ = tx.send(content.clone());
+        }
+    }
+
+    Ok(content)
 }
 
 /// Guard to ensure IPC cleanup happens on exit

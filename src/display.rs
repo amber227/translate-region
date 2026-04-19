@@ -174,6 +174,10 @@ struct TranslationApp {
     current_index: usize,
     language_mode: LanguageMode,
     command_menu_open: bool,
+    deck_menu_open: bool,
+    deck_list: Vec<String>,
+    selected_deck_index: usize,
+    anki_error_message: Option<String>,
 }
 
 impl TranslationApp {
@@ -195,6 +199,10 @@ impl TranslationApp {
             current_index: 0,
             language_mode: LanguageMode::AutoDetect,
             command_menu_open: false,
+            deck_menu_open: false,
+            deck_list: Vec::new(),
+            selected_deck_index: 0,
+            anki_error_message: None,
         }
     }
 
@@ -222,6 +230,65 @@ impl TranslationApp {
 
         // Check if text is all CJK (no kana, which would indicate it's definitely Japanese)
         is_all_cjk(&self.content.original_text)
+    }
+
+    /// Open the deck selector by fetching deck names from Anki
+    fn open_deck_selector(&mut self) {
+        use crate::anki;
+
+        match anki::get_deck_names() {
+            Ok(decks) => {
+                if decks.is_empty() {
+                    self.anki_error_message = Some("No Anki decks found. Please create a deck first.".to_string());
+                } else {
+                    self.deck_list = decks;
+                    self.selected_deck_index = 0;
+                    self.deck_menu_open = true;
+                    self.anki_error_message = None;
+                }
+            }
+            Err(e) => {
+                self.anki_error_message = Some(format!("Failed to connect to Anki: {}. Is Anki running with anki-connect installed?", e));
+            }
+        }
+    }
+
+    /// Create a flashcard from the current content and add it to the specified deck
+    fn create_flashcard(&mut self, deck_name: String) {
+        use crate::anki;
+
+        // Build the back of the card with pronunciation and translation
+        let mut back = String::new();
+
+        if let Some(ref pronunciation) = self.content.pronunciation {
+            back.push_str(pronunciation);
+        }
+
+        if let Some(ref translation) = self.content.translation {
+            if !back.is_empty() {
+                back.push_str("\n\n");
+            }
+            back.push_str(translation);
+        }
+
+        // If back is empty, just use a placeholder
+        if back.is_empty() {
+            back = "(No translation available)".to_string();
+        }
+
+        match anki::add_note(
+            &deck_name,
+            &self.content.original_text,
+            &back,
+            vec!["translate-region".to_string()],
+        ) {
+            Ok(note_id) => {
+                self.anki_error_message = Some(format!("✓ Flashcard created! (ID: {})", note_id));
+            }
+            Err(e) => {
+                self.anki_error_message = Some(format!("Failed to create flashcard: {}", e));
+            }
+        }
     }
 }
 
@@ -257,7 +324,29 @@ impl eframe::App for TranslationApp {
 
         // Handle keyboard input
         ctx.input(|i| {
-            if self.command_menu_open {
+            if self.deck_menu_open {
+                // Deck selection menu is open
+                if i.key_pressed(egui::Key::J) {
+                    // j = go down in deck list
+                    if self.selected_deck_index < self.deck_list.len().saturating_sub(1) {
+                        self.selected_deck_index += 1;
+                    }
+                } else if i.key_pressed(egui::Key::K) {
+                    // k = go up in deck list
+                    if self.selected_deck_index > 0 {
+                        self.selected_deck_index -= 1;
+                    }
+                } else if i.key_pressed(egui::Key::Enter) {
+                    // Enter = select deck and create flashcard
+                    if let Some(deck_name) = self.deck_list.get(self.selected_deck_index) {
+                        self.create_flashcard(deck_name.clone());
+                    }
+                    self.deck_menu_open = false;
+                } else if i.key_pressed(egui::Key::Escape) {
+                    self.deck_menu_open = false;
+                    self.anki_error_message = None;
+                }
+            } else if self.command_menu_open {
                 // Command menu is open - handle menu selections
                 let mut new_mode = None;
 
@@ -303,6 +392,11 @@ impl eframe::App for TranslationApp {
                     self.command_menu_open = true;
                 }
 
+                // Create flashcard with 'c'
+                if i.key_pressed(egui::Key::C) {
+                    self.open_deck_selector();
+                }
+
                 // Copy (yank) current text with 'y'
                 if i.key_pressed(egui::Key::Y) {
                     let _ = copy_to_clipboard(&self.content.original_text);
@@ -336,7 +430,73 @@ impl eframe::App for TranslationApp {
 
         egui::CentralPanel::default().show(ctx, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
-                if self.command_menu_open {
+                if self.deck_menu_open {
+                    // Deck selection menu is open
+                    ui.add_space(20.0);
+
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            egui::RichText::new("Select Anki Deck:")
+                                .size(self.font_size + 4.0)
+                                .strong()
+                        );
+                    });
+
+                    ui.add_space(20.0);
+
+                    // Show deck list (clone to avoid borrow issues)
+                    let deck_list = self.deck_list.clone();
+                    let selected_idx = self.selected_deck_index;
+                    let font_size = self.font_size;
+
+                    let mut clicked_deck: Option<String> = None;
+
+                    for (idx, deck_name) in deck_list.iter().enumerate() {
+                        let is_selected = idx == selected_idx;
+
+                        ui.horizontal(|ui| {
+                            if is_selected {
+                                ui.label(egui::RichText::new("►").size(font_size).strong());
+                            } else {
+                                ui.label(egui::RichText::new(" ").size(font_size));
+                            }
+
+                            let text = if is_selected {
+                                egui::RichText::new(deck_name).size(font_size).strong()
+                            } else {
+                                egui::RichText::new(deck_name).size(font_size)
+                            };
+
+                            if ui.button(text).clicked() {
+                                clicked_deck = Some(deck_name.clone());
+                            }
+                        });
+                        ui.add_space(5.0);
+                    }
+
+                    // Handle deck selection after the loop
+                    if let Some(deck_name) = clicked_deck {
+                        self.create_flashcard(deck_name);
+                        self.deck_menu_open = false;
+                    }
+
+                    ui.add_space(20.0);
+                    ui.label(
+                        egui::RichText::new("[j/k] Navigate  [Enter] Select  [ESC] Cancel")
+                            .size(self.font_size - 2.0)
+                            .weak()
+                    );
+
+                    // Show error message if any
+                    if let Some(ref error) = self.anki_error_message {
+                        ui.add_space(20.0);
+                        ui.label(
+                            egui::RichText::new(error)
+                                .size(self.font_size - 1.0)
+                                .color(egui::Color32::from_rgb(255, 100, 100))
+                        );
+                    }
+                } else if self.command_menu_open {
                     // Command menu is open - show only the menu (Emacs Transient-style)
                     ui.add_space(20.0);
 
@@ -416,6 +576,25 @@ impl eframe::App for TranslationApp {
                                 .size(self.font_size - 2.0)
                         );
                         ui.add_space(10.0);
+                    }
+
+                    // Show Anki status message if any
+                    if let Some(ref message) = self.anki_error_message {
+                        ui.add_space(10.0);
+                        ui.separator();
+                        ui.add_space(5.0);
+
+                        let color = if message.starts_with('✓') {
+                            egui::Color32::from_rgb(100, 255, 100)
+                        } else {
+                            egui::Color32::from_rgb(255, 100, 100)
+                        };
+
+                        ui.label(
+                            egui::RichText::new(message)
+                                .size(self.font_size - 2.0)
+                                .color(color)
+                        );
                     }
                 }
             });

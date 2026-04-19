@@ -285,8 +285,8 @@ impl eframe::App for TranslationApp {
             } else {
                 // Normal mode
 
-                // Open command menu with 'c'
-                if i.key_pressed(egui::Key::C) {
+                // Open command menu with 'l'
+                if i.key_pressed(egui::Key::L) {
                     self.command_menu_open = true;
                 }
 

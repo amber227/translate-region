@@ -222,8 +222,21 @@ impl eframe::App for TranslationApp {
             if let Ok(new_content) = rx.try_recv() {
                 // Only add to history if text was actually recognized
                 if new_content.original_text != "No text recognized" {
-                    self.history.push(new_content.clone());
-                    self.current_index = self.history.len() - 1;
+                    // Check if we're updating the same text (same original_text as last entry)
+                    // If so, replace the last entry instead of adding a new one
+                    let is_update_to_current = self.history.last()
+                        .map(|last| last.original_text == new_content.original_text)
+                        .unwrap_or(false);
+
+                    if is_update_to_current && !self.history.is_empty() {
+                        // Replace the last entry with the updated content
+                        let last_idx = self.history.len() - 1;
+                        self.history[last_idx] = new_content.clone();
+                    } else {
+                        // This is a new translation, add it to history
+                        self.history.push(new_content.clone());
+                        self.current_index = self.history.len() - 1;
+                    }
                 }
                 self.content = new_content;
             }

@@ -178,6 +178,7 @@ struct TranslationApp {
     deck_list: Vec<String>,
     selected_deck_index: usize,
     anki_error_message: Option<String>,
+    last_used_deck: Option<String>,
 }
 
 impl TranslationApp {
@@ -203,6 +204,7 @@ impl TranslationApp {
             deck_list: Vec::new(),
             selected_deck_index: 0,
             anki_error_message: None,
+            last_used_deck: None,
         }
     }
 
@@ -284,6 +286,8 @@ impl TranslationApp {
         ) {
             Ok(note_id) => {
                 self.anki_error_message = Some(format!("✓ Flashcard created! (ID: {})", note_id));
+                // Remember this deck for future quick card creation
+                self.last_used_deck = Some(deck_name);
             }
             Err(e) => {
                 self.anki_error_message = Some(format!("Failed to create flashcard: {}", e));
@@ -392,9 +396,19 @@ impl eframe::App for TranslationApp {
                     self.command_menu_open = true;
                 }
 
-                // Create flashcard with 'c'
-                if i.key_pressed(egui::Key::C) {
+                // Create flashcard with Shift+C (always show deck selector)
+                if i.key_pressed(egui::Key::C) && i.modifiers.shift {
                     self.open_deck_selector();
+                }
+                // Create flashcard with 'c' (use last deck or fallback to selector)
+                else if i.key_pressed(egui::Key::C) {
+                    if let Some(ref deck_name) = self.last_used_deck.clone() {
+                        // Use the last deck directly
+                        self.create_flashcard(deck_name.clone());
+                    } else {
+                        // First time this session, show deck selector
+                        self.open_deck_selector();
+                    }
                 }
 
                 // Copy (yank) current text with 'y'

@@ -3,6 +3,19 @@ use eframe::egui;
 use serde::{Deserialize, Serialize};
 use std::sync::mpsc;
 
+/// Copy text to clipboard
+fn copy_to_clipboard(text: &str) -> Result<()> {
+    use arboard::Clipboard;
+
+    let mut clipboard = Clipboard::new()
+        .map_err(|e| anyhow::anyhow!("Failed to access clipboard: {}", e))?;
+
+    clipboard.set_text(text)
+        .map_err(|e| anyhow::anyhow!("Failed to set clipboard text: {}", e))?;
+
+    Ok(())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LanguageMode {
     AutoDetect,
@@ -288,6 +301,11 @@ impl eframe::App for TranslationApp {
                 // Open command menu with 'l'
                 if i.key_pressed(egui::Key::L) {
                     self.command_menu_open = true;
+                }
+
+                // Copy (yank) current text with 'y'
+                if i.key_pressed(egui::Key::Y) {
+                    let _ = copy_to_clipboard(&self.content.original_text);
                 }
 
                 // History navigation with j/k keys
